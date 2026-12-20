@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
@@ -21,3 +22,15 @@ def load(tmp_path):
         return ProjectConfig.load(path)
 
     return _load
+
+
+FEATURES = ["a", "b", "c", "d", "e", "f", "g"]
+
+
+@pytest.fixture
+def toy():
+    """400 separable rows, 7 features, about 10% positive."""
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(400, 7)).astype("float32")
+    y = (X[:, 0] + X[:, 1] > 1.8).astype(int)
+    return X, y

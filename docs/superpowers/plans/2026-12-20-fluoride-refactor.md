@@ -14,7 +14,7 @@
 
 - All paths below are relative to the project root, `fluoride-classifier/`.
 - `../Python Code and Data/` is read-only. Never write, move or delete anything in it.
-- Exact pins: `numpy==1.26.4 pandas==2.2.3 scikit-learn==1.5.2 scipy==1.14.1 tensorflow==2.18.1 keras==3.16.0 optuna==5.1.0 geopandas==1.1.4 rasterio==1.4.4 pyarrow==25.0.0 python-calamine==0.11.0 pyyaml==6.0.5 matplotlib==3.11.2 seaborn==0.13.2 joblib==1.6.0`; dev: `pytest==9.2.0 ruff==0.17.8 mypy==2.5.0`. No `dataprep`, no `scikeras`.
+- Exact pins: `numpy==2.0.2 pandas==2.2.3 scikit-learn==1.5.2 scipy==1.14.1 tensorflow==2.18.1 keras==3.16.0 optuna==5.1.0 geopandas==1.1.4 rasterio==1.4.4 pyarrow==26.0.1 python-calamine==0.11.0 pyyaml==6.0.5 matplotlib==3.11.2 seaborn==0.13.2 joblib==1.6.0`; dev: `pytest==9.2.0 ruff==0.17.8 mypy==2.5.0`. No `dataprep`, no `scikeras`.
 - PEP 8, line length 88, Ruff rules `E,F,I,B,UP`, type hints on all functions, Google docstrings on public classes and methods.
 - `logging`, never `print` (except CLI error output). No mutable defaults, no work at import time, no `os.chdir`.
 - Matplotlib backend is `Agg`; no `plt.show()`; every figure is closed after saving.
