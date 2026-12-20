@@ -1,0 +1,89 @@
+# Relative paths are resolved against the folder that holds this file.
+paths:
+  # The two raw CGWB workbooks. They are only ever read.
+  raw_files:
+    - "../../Python Code and Data/Data/GWQ_2000-2009 coord corrected.xlsx"
+    - "../../Python Code and Data/Data/GWQ_2010-2018 coord corrected.xlsx"
+  country_shape: "../../Python Code and Data/Data/IndiaShapeFiles/India_Country_Boundary.shp"
+  state_shape: "../../Python Code and Data/Data/IndiaShapeFiles/India_State_Boundary.shp"
+  # The report's final table, used only by the regression test.
+  legacy_csv: "../../Python Code and Data/Data/DataCleaning/Data_After_Adding_Categorical_and_Map_Data .csv"
+  # Everything the program writes goes here.
+  artifacts: "../artifacts"
+  # WorldClim monthly precipitation, one zip per decade.
+  rainfall_url: "https://geodata.ucdavis.edu/climate/worldclim/2_1/hist/cts4.09/wc2.1_cruts4.09_2.5m_prec_{decade}.zip"
+  rainfall_dir: null   # folder of yearly maps named <year>_*.tif, instead of downloading
+  calcisols_url: "https://files.isric.org/soilgrids/latest/data/wrb/Calcisols.vrt"
+
+cleaning:
+  drop_columns: [SiO2, PO4, TDS, Turbidity, "%Na", Arsenic, "LR. No"]
+  rename_columns: {LATITUD: LATITUDE, LOGITUD: LONGITUDE}
+  # Text meaning "not detected"; read as 0 (case and spaces are ignored).
+  zero_tokens: [nd, bdl, nil, trace, traces, tr, "<0.05", "<0.02"]
+  latitude_range: [6, 38]
+  longitude_range: [68, 98]
+  ph_max: 14                  # rows need 0 < pH <= ph_max
+  fluoride_range: [0, 40]     # mg/L, inclusive
+  excluded_site_types: [MONITORING]
+
+features:
+  columns: [PH, EC, NITRATE, BICARBONATE, CA, AVG_PRECIPITATION_LAST_YEAR, CALCISOLS_PROBABILITY]
+  target_threshold: 1.5       # mg/L; above this is "high fluoride"
+  secondary_threshold: 1.0    # Indian limit, used by one map
+  first_year: 2001            # earlier rows have no previous-year rainfall
+  nearest_cells: 2            # how far to look when a well falls on an empty map cell
+
+split: {test_size: 0.3, seed: 42, pca_components: 7}
+
+# For each model: enabled, cross-validation folds, search trials, parallel jobs,
+# the fixed parameters (used with method "none") and the ranges that are searched.
+models:
+  random_forest:
+    enabled: true
+    cv_folds: 5
+    trials: 30
+    search_jobs: 4
+    params: {n_estimators: 128, min_samples_leaf: 256, criterion: gini}
+    search_space:
+      n_estimators: {type: int, low: 128, high: 1024, log: true}
+      min_samples_leaf: {type: int, low: 64, high: 1024, log: true}
+      criterion: {type: categorical, choices: [gini, entropy]}
+  adaboost:
+    enabled: true
+    cv_folds: 5
+    trials: 30
+    search_jobs: 5
+    params: {n_estimators: 512, max_depth: 4, learning_rate: 0.01, algorithm: SAMME.R}
+    search_space:
+      n_estimators: {type: int, low: 64, high: 1024, log: true}
+      learning_rate: {type: float, low: 0.001, high: 0.5, log: true}
+      max_depth: {type: int, low: 1, high: 16}
+  neural_network:
+    enabled: true
+    cv_folds: 3
+    trials: 20
+    search_jobs: 1
+    params: {neurons: 128, layers: 3, growth: 0.25, dropout: 0.1, learning_rate: 0.0001,
+             batch_size: 512, epochs: 300, history_fraction: 0.1}
+    search_space:
+      neurons: {type: categorical, choices: [64, 128, 256]}
+      layers: {type: int, low: 1, high: 8}
+      growth: {type: categorical, choices: [0.1, 0.25]}
+      dropout: {type: float, low: 0.1, high: 0.4}
+      learning_rate: {type: float, low: 0.00001, high: 0.001, log: true}
+      batch_size: {type: categorical, choices: [512, 1024, 2048, 4096]}
+      epochs: {type: int, low: 100, high: 500}
+
+optimization:
+  method: optuna          # optuna | random | none
+  # Combined score = weighted mean of recall, accuracy and ROC AUC.
+  weights: {recall: 1.6, accuracy: 1.0, auc: 1.0}
+
+ensemble:
+  enabled: true
+  method: soft_voting     # soft_voting | stacking
+  weights: {random_forest: 1, adaboost: 1, neural_network: 1}   # soft voting only
+  stacking_folds: 5
+
+figures:
+  groups: [exploration, maps, models, trials, comparison]
