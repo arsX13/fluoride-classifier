@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fluoride-classifier"
+version = "1.0.0"
+description = "Predicts whether Indian groundwater exceeds 1.5 mg/L fluoride."
+readme = { text = "See README.md", content-type = "text/plain" }
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "numpy==1.26.4",
+    "pandas==2.2.3",
+    "scikit-learn==1.5.2",
+    "scipy==1.14.1",
+    "tensorflow==2.18.1",
+    "keras==3.16.0",
+    "optuna==5.1.0",
+    "geopandas==1.1.4",
+    "rasterio==1.4.4",
+    "pyarrow==26.0.1",
+    "python-calamine==0.11.0",
+    "pyyaml==6.0.5",
+    "matplotlib==3.11.2",
+    "seaborn==0.13.2",
+    "joblib==1.6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "ruff==0.17.8", "mypy==2.5.0", "openpyxl"]
+
+[project.scripts]
+fluoride = "fluoride.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+markers = ["slow: runs on the real project files"]
+
+[tool.mypy]
+disallow_untyped_defs = true
+ignore_missing_imports = true
