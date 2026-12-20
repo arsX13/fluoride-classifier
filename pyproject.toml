@@ -48,6 +48,7 @@ select = ["E", "F", "I", "B", "UP"]
 testpaths = ["tests"]
 pythonpath = ["tests"]
 markers = ["slow: runs on the real project files"]
+filterwarnings = ["ignore:Use `@` matmul:PendingDeprecationWarning"]  # inside rasterio
 
 [tool.mypy]
 disallow_untyped_defs = true
