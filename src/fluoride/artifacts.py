@@ -27,6 +27,11 @@ class ArtifactStore:
         return self._path("data", "cleaning_report.csv")
 
     @property
+    def feature_report(self) -> Path:
+        """Rows dropped while adding map values."""
+        return self._path("data", "feature_report.csv")
+
+    @property
     def features(self) -> Path:
         """Model-ready table."""
         return self._path("data", "features.parquet")

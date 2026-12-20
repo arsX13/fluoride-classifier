@@ -34,3 +34,11 @@ def toy():
     X = rng.normal(size=(400, 7)).astype("float32")
     y = (X[:, 0] + X[:, 1] > 1.8).astype(int)
     return X, y
+
+
+@pytest.fixture
+def tiny_config(tmp_path, cfg_dict):
+    """A whole miniature project: workbooks, shapes, maps and a fast config."""
+    from tiny_project import build
+
+    return build(tmp_path, cfg_dict)

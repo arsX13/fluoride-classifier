@@ -1,0 +1,310 @@
+"""The stages of the program; each reads and writes files under ``artifacts``."""
+
+import json
+import logging
+from abc import ABC, abstractmethod
+
+import pandas as pd
+
+from fluoride.artifacts import ArtifactStore
+from fluoride.config import ProjectConfig
+from fluoride.data.cleaning import DataCleaner
+from fluoride.data.features import TARGET, FeatureBuilder
+from fluoride.data.loader import GroundwaterLoader
+from fluoride.data.splitting import DatasetSplitter, DataSplit
+from fluoride.evaluation.comparison import BaselineComparison
+from fluoride.evaluation.evaluator import EvaluationResult, ModelEvaluator
+from fluoride.evaluation.state_scorer import StateScorer
+from fluoride.exceptions import ConfigError
+from fluoride.geo.boundaries import IndiaBoundaries
+from fluoride.geo.calcisols import CalcisolsMap
+from fluoride.geo.download import Downloader
+from fluoride.geo.rainfall import RainfallMaps
+from fluoride.geo.raster import RasterMap
+from fluoride.models.base import FluorideClassifier, PipelineClassifier
+from fluoride.models.ensemble import create_ensemble
+from fluoride.models.factory import ModelFactory
+from fluoride.optimization.base import create_optimizer
+from fluoride.optimization.objective import CompositeScore
+from fluoride.optimization.search_space import SearchSpace
+from fluoride.plots.comparison import ComparisonPlotter
+from fluoride.plots.exploration import ExplorationPlotter
+from fluoride.plots.maps import MapPlotter
+from fluoride.plots.model_results import ModelResultPlotter
+from fluoride.plots.trials import TrialPlotter
+
+logger = logging.getLogger(__name__)
+
+LAST_RAINFALL_YEAR = 2018
+ENSEMBLE = "ensemble"
+
+
+class Stage(ABC):
+    """One step of the program."""
+
+    def __init__(self, config: ProjectConfig, store: ArtifactStore) -> None:
+        self.config = config
+        self.store = store
+
+    @abstractmethod
+    def run(self) -> None:
+        """Do the work of this stage."""
+
+    def _features(self) -> pd.DataFrame:
+        return pd.read_parquet(self.store.require(self.store.features, "features"))
+
+
+class ModelStage(Stage, ABC):
+    """A stage that works on the enabled models, or on only one of them."""
+
+    def __init__(
+        self, config: ProjectConfig, store: ArtifactStore, only: str | None = None
+    ) -> None:
+        super().__init__(config, store)
+        if only is not None and only not in config.enabled_models:
+            raise ConfigError(
+                f"Model '{only}' is not enabled; "
+                f"choose from {', '.join(config.enabled_models)}"
+            )
+        self.only = only
+
+    @property
+    def names(self) -> list[str]:
+        """The models this run is about."""
+        return [self.only] if self.only else self.config.enabled_models
+
+    @property
+    def score(self) -> CompositeScore:
+        """The combined score with the configured weights."""
+        weights = self.config.optimization.weights
+        return CompositeScore(weights.recall, weights.accuracy, weights.auc)
+
+    def _split(self, features: pd.DataFrame) -> DataSplit:
+        split = self.config.split
+        return DatasetSplitter(
+            self.config.features.columns, split.test_size, split.seed
+        ).split(features)
+
+    def _load(self, name: str) -> FluorideClassifier:
+        return FluorideClassifier.load(
+            self.store.model(name), self.config.features.columns
+        )
+
+
+class CleanStage(Stage):
+    """Raw workbooks to clean measurements."""
+
+    def run(self) -> None:
+        """Write the clean table and the row counts."""
+        cleaning = self.config.cleaning
+        raw = GroundwaterLoader(
+            self.config.paths.raw_files,
+            cleaning.rename_columns,
+            cleaning.drop_columns,
+        ).load()
+        clean, report = DataCleaner.from_config(cleaning).clean(raw)
+        clean.to_parquet(self.store.clean_data)
+        report.to_frame().to_csv(self.store.cleaning_report, index=False)
+
+
+class MapStage(Stage):
+    """Precipitation and Calcisols maps."""
+
+    def run(self) -> None:
+        """Build every map that does not exist yet."""
+        paths = self.config.paths
+        years = range(self.config.features.first_year - 1, LAST_RAINFALL_YEAR + 1)
+        yearly = RainfallMaps(
+            paths.rainfall_url, paths.rainfall_dir, self.store, Downloader()
+        ).build(years)
+        RasterMap.mean([RasterMap.read(path) for path in yearly.values()]).write(
+            self.store.map("rainfall_average")
+        )
+        CalcisolsMap(paths.calcisols_url, self.store).build()
+
+
+class FeatureStage(Stage):
+    """Clean measurements plus map values."""
+
+    def run(self) -> None:
+        """Write the model-ready table and the dropped-row counts."""
+        clean = pd.read_parquet(self.store.require(self.store.clean_data, "clean"))
+        first = self.config.features.first_year
+        needed = {
+            int(year) - 1
+            for year in clean["year"].unique()
+            if first <= year <= LAST_RAINFALL_YEAR + 1
+        }
+        rainfall = {
+            year: self.store.require(self.store.map(f"precipitation_{year}"), "maps")
+            for year in sorted(needed)
+        }
+        calcisols = self.store.require(self.store.map("calcisols"), "maps")
+        builder = FeatureBuilder(self.config.features, rainfall, calcisols)
+        features, dropped = builder.build(clean)
+        features.to_parquet(self.store.features)
+        report = {**dropped, "kept": len(features)}
+        pd.DataFrame(report.items(), columns=["reason", "rows"]).to_csv(
+            self.store.feature_report, index=False
+        )
+        logger.info("Features: %s", report)
+
+
+class TrainStage(ModelStage):
+    """Choose parameters, fit the models and build the ensemble."""
+
+    def run(self) -> None:
+        """Train using the training rows only."""
+        split = self._split(self._features())
+        # Whatever was built from the old models is out of date from here on.
+        self.store.model(ENSEMBLE).unlink(missing_ok=True)
+        self.store.result(ENSEMBLE).unlink(missing_ok=True)
+        for name in self.names:
+            self._train(name, split)
+        if self.config.ensemble.enabled:
+            self._build_ensemble(split)
+
+    def _train(self, name: str, split: DataSplit) -> None:
+        settings = self.config.models[name]
+        method = self.config.optimization.method
+        seed = self.config.split.seed
+        self.store.trials(name).unlink(missing_ok=True)
+        self.store.result(name).unlink(missing_ok=True)
+        model = ModelFactory.create(
+            name, settings.params, self.config.split.pca_components, seed
+        )
+        optimizer = create_optimizer(method, self.score, settings, seed)
+        result = optimizer.optimize(
+            model,
+            SearchSpace.from_config(settings.search_space),
+            split.X_train,
+            split.y_train,
+            self.store.trials(name),
+        )
+        logger.info("%s parameters (%s): %s", name, method, result.best_params)
+        final = model.with_params(result.best_params)
+        final.fit(split.X_train, split.y_train, split.feature_names)
+        final.save(self.store.model(name))
+
+    def _build_ensemble(self, split: DataSplit) -> None:
+        names = self.config.enabled_models
+        if not all(self.store.model(name).exists() for name in names):
+            logger.info("Ensemble not built: some models are not trained yet")
+            return
+        members = []
+        for name in names:
+            member = self._load(name)
+            assert isinstance(member, PipelineClassifier)
+            members.append(member)
+        ensemble = create_ensemble(
+            self.config.ensemble, members, self.config.split.seed
+        )
+        ensemble.fit(split.X_train, split.y_train, split.feature_names)
+        ensemble.save(self.store.model(ENSEMBLE))
+
+
+class EvaluateStage(ModelStage):
+    """Score the saved models on the test rows."""
+
+    def run(self) -> None:
+        """Write one JSON per model and the comparison table."""
+        split = self._split(self._features())
+        names = list(self.names)
+        if self.only is None:
+            if self.config.ensemble.enabled:
+                names.append(ENSEMBLE)
+            else:
+                self.store.result(ENSEMBLE).unlink(missing_ok=True)
+        evaluator = ModelEvaluator(self.score)
+        results = []
+        for name in names:
+            result = evaluator.evaluate(self._load(name), split.X_test, split.y_test)
+            self.store.result(name).write_text(
+                json.dumps(result.to_dict(), indent=2), encoding="utf-8"
+            )
+            logger.info(
+                "%s: recall %.3f accuracy %.3f AUC %.3f combined %.3f",
+                name,
+                result.recall,
+                result.accuracy,
+                result.auc,
+                result.score,
+            )
+            results.append(result)
+        if self.only is None:
+            BaselineComparison().table(results).to_csv(
+                self.store.comparison, index=False
+            )
+
+
+class PlotStage(ModelStage):
+    """Draw the figure groups."""
+
+    def __init__(
+        self,
+        config: ProjectConfig,
+        store: ArtifactStore,
+        group: str | None = None,
+        only: str | None = None,
+    ) -> None:
+        super().__init__(config, store, only)
+        self.groups = [group] if group else list(config.figures.groups)
+
+    def run(self) -> None:
+        """Draw every requested group."""
+        features = self._features()
+        draw = {
+            "exploration": self._exploration,
+            "maps": self._maps,
+            "models": self._models,
+            "trials": self._trials,
+            "comparison": self._comparison,
+        }
+        for group in self.groups:
+            logger.info("Drawing %s figures", group)
+            draw[group](features)
+
+    def _boundaries(self) -> IndiaBoundaries:
+        paths = self.config.paths
+        return IndiaBoundaries(paths.country_shape, paths.state_shape)
+
+    def _exploration(self, features: pd.DataFrame) -> None:
+        ExplorationPlotter(self.store).plot(features, self.config.features.columns)
+
+    def _maps(self, features: pd.DataFrame) -> None:
+        MapPlotter(
+            self.store,
+            self._boundaries(),
+            self.store.require(self.store.map("rainfall_average"), "maps"),
+            self.store.require(self.store.map("calcisols"), "maps"),
+        ).plot(features)
+
+    def _models(self, features: pd.DataFrame) -> None:
+        split = self._split(features)
+        boundaries = self._boundaries()
+        states = boundaries.assign_states(features)
+        everything = features[list(split.feature_names)].to_numpy(dtype="float32")
+        plotter = ModelResultPlotter(self.store, self.score)
+        for name in self.names:
+            model = self._load(name)
+            assert isinstance(model, PipelineClassifier)
+            scores = StateScorer().score(
+                states, features[TARGET], model.predict(everything)
+            )
+            plotter.plot(model, split, scores, boundaries)
+
+    def _trials(self, features: pd.DataFrame) -> None:
+        plotter = TrialPlotter(self.store)
+        for name in self.names:
+            path = self.store.trials(name)
+            plotter.plot(name, pd.read_csv(path) if path.exists() else pd.DataFrame())
+
+    def _result(self, name: str) -> EvaluationResult:
+        path = self.store.require(self.store.result(name), "evaluate")
+        return EvaluationResult(**json.loads(path.read_text(encoding="utf-8")))
+
+    def _comparison(self, features: pd.DataFrame) -> None:
+        results = [self._result(name) for name in self.names]
+        with_ensemble = self.config.ensemble.enabled and self.only is None
+        ensemble = self._result(ENSEMBLE) if with_ensemble else None
+        ComparisonPlotter(self.store).plot(results, ensemble)

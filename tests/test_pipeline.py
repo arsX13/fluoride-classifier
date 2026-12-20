@@ -1,0 +1,115 @@
+import json
+
+import pandas as pd
+import pytest
+
+from fluoride import pipeline
+from fluoride.artifacts import ArtifactStore
+from fluoride.cli import main
+
+
+def artifacts(config):
+    return config.parent / "artifacts"
+
+
+def prepare(config):
+    for command in ("clean", "maps", "features"):
+        assert main([command, "--config", str(config)]) == 0
+
+
+def test_full_run(tiny_config):
+    assert main(["run", "--config", str(tiny_config)]) == 0
+    art = artifacts(tiny_config)
+    for expected in (
+        "data/cleaning_report.csv",
+        "data/feature_report.csv",
+        "maps/rainfall_average.tif",
+        "models/ensemble/model.joblib",
+        "results/comparison.csv",
+        "results/random_forest_trials.csv",
+        "figures/comparison/model_comparison.png",
+        "figures/trials/random_forest_parameters.png",
+        "figures/models/neural_network_history.png",
+        "figures/maps/high_fluoride_by_year.png",
+        "figures/exploration/pair_plot.png",
+    ):
+        assert (art / expected).exists(), expected
+    table = pd.read_csv(art / "results/comparison.csv")
+    assert "ensemble" in table.model.tolist()
+
+
+def test_search_sees_only_training_rows(tiny_config, monkeypatch):
+    prepare(tiny_config)
+    seen = []
+    original = pipeline.create_optimizer
+
+    def spy(*args):
+        optimizer = original(*args)
+        optimize = optimizer.optimize
+
+        def record(model, space, X, y, path):
+            seen.append(len(X))
+            return optimize(model, space, X, y, path)
+
+        optimizer.optimize = record
+        return optimizer
+
+    monkeypatch.setattr(pipeline, "create_optimizer", spy)
+    assert main(["train", "--optimize", "none", "--config", str(tiny_config)]) == 0
+    rows = len(pd.read_parquet(artifacts(tiny_config) / "data/features.parquet"))
+    assert seen and all(count == int(rows * 0.7) for count in seen)
+
+
+def test_none_and_no_ensemble(tiny_config):
+    prepare(tiny_config)
+    stale = ArtifactStore(artifacts(tiny_config))
+    stale.model("ensemble").write_bytes(b"old")
+    stale.trials("adaboost").write_text("old")
+    flags = ["--optimize", "none", "--no-ensemble", "--config", str(tiny_config)]
+    assert main(["train", *flags]) == 0
+    assert not stale.model("ensemble").exists()
+    assert not stale.trials("adaboost").exists()
+    assert main(["evaluate", "--no-ensemble", "--config", str(tiny_config)]) == 0
+    assert not stale.result("ensemble").exists()
+
+
+def test_retraining_one_model_rebuilds_the_ensemble(tiny_config):
+    prepare(tiny_config)
+    common = ["--optimize", "none", "--config", str(tiny_config)]
+    assert main(["train", *common]) == 0
+    assert main(["evaluate", "--config", str(tiny_config)]) == 0
+    assert main(["train", "--model", "adaboost", *common]) == 0
+    store = ArtifactStore(artifacts(tiny_config))
+    assert store.model("ensemble").exists()
+    assert not store.result("adaboost").exists()  # stale scores are removed
+    one = ["evaluate", "--model", "adaboost", "--config", str(tiny_config)]
+    assert main(one) == 0
+    assert json.loads(store.result("adaboost").read_text())["name"] == "adaboost"
+
+
+@pytest.mark.parametrize(
+    "command, wanted",
+    [
+        ("features", "fluoride clean"),
+        ("train", "fluoride features"),
+        ("evaluate", "fluoride features"),
+    ],
+)
+def test_missing_stage_is_one_line(tiny_config, capsys, command, wanted):
+    assert main([command, "--config", str(tiny_config)]) == 1
+    err = capsys.readouterr().err
+    assert wanted in err and "Traceback" not in err
+
+
+def test_bad_config_is_one_line(tmp_path, capsys):
+    assert main(["clean", "--config", str(tmp_path / "no.yaml")]) == 1
+    assert "no.yaml" in capsys.readouterr().err
+
+
+def test_locked_output_is_one_line(tiny_config, capsys, monkeypatch):
+    def locked(self):
+        raise PermissionError(13, "locked", "clean.parquet")
+
+    monkeypatch.setattr(pipeline.CleanStage, "run", locked)
+    assert main(["clean", "--config", str(tiny_config)]) == 1
+    assert "clean.parquet" in capsys.readouterr().err

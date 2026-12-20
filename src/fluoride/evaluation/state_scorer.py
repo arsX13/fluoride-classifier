@@ -1,16 +1,15 @@
 """Scores of a model in each state."""
 
-from collections.abc import Sequence
-
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 
 
 class StateScorer:
     """Accuracy and recall per state."""
 
     def score(
-        self, states: pd.Series, y_true: Sequence[int], y_pred: Sequence[int]
+        self, states: pd.Series, y_true: ArrayLike, y_pred: ArrayLike
     ) -> pd.DataFrame:
         """One row per state; recall is NaN where no sample is above the limit."""
         frame = pd.DataFrame(
