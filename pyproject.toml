@@ -18,7 +18,7 @@ dependencies = [
     "optuna==5.1.0",
     "geopandas==1.1.4",
     "rasterio==1.4.4",
-    "pyarrow==26.0.1",
+    "pyarrow==25.0.0",
     "python-calamine==0.11.0",
     "pyyaml==6.0.5",
     "matplotlib==3.11.2",
