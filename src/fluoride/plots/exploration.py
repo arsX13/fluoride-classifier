@@ -38,7 +38,20 @@ AXIS_LIMITS = {
 }
 FLUORIDE_LIMIT = 1.5
 PAIR_PLOT_ROWS = 5000
+# Names too long to sit side by side under the small pair-plot panels.
+_SHORT_NAMES = {
+    "AVG_PRECIPITATION_LAST_YEAR": "PRECIPITATION\n(last year)",
+    "CALCISOLS_PROBABILITY": "CALCISOLS\n(%)",
+}
 _NOT_PARAMETERS = {"FLUORIDE", TARGET, SECONDARY_TARGET, "year"}
+
+
+def _panel_title(name: str, values: pd.Series) -> str:
+    """The name, noting why its box is flat when most values are zero."""
+    low, high = values.quantile([0.25, 0.75])
+    if low == high == 0:
+        return f"{name} ({(values.dropna() == 0).mean():.0%} are 0)"
+    return name
 
 
 class ExplorationPlotter(Plotter):
@@ -104,7 +117,7 @@ class ExplorationPlotter(Plotter):
         for axis, name in zip(axes, names, strict=True):
             sns.boxplot(y=features[name], ax=axis, showfliers=False, color=BLUE)
             axis.set_ylabel("")
-            axis.set_title(name, fontsize=8)
+            axis.set_title(_panel_title(name, features[name]), fontsize=8)
         return self.save(figure, "box_parameters")
 
     def _boxes_by_year(self, features: pd.DataFrame, names: list[str]) -> Path:
@@ -116,6 +129,8 @@ class ExplorationPlotter(Plotter):
             )
             axis.tick_params(axis="x", labelrotation=90, labelsize=7)
             axis.set_xlabel("")
+            axis.set_ylabel("")
+            axis.set_title(_panel_title(name, features[name]), fontsize=8)
         return self.save(figure, "box_by_year")
 
     def _fluoride_by_state(self, features: pd.DataFrame) -> Path:
@@ -142,20 +157,27 @@ class ExplorationPlotter(Plotter):
         sample = features[[*columns, TARGET]].astype(float)
         if len(sample) > PAIR_PLOT_ROWS:
             sample = sample.sample(PAIR_PLOT_ROWS, random_state=42)
+        classes = {0.0: "≤ 1.5 mg/L", 1.0: "> 1.5 mg/L"}
+        sample["Fluoride"] = sample.pop(TARGET).map(classes)
+        limits = {
+            _SHORT_NAMES.get(name, name): value for name, value in AXIS_LIMITS.items()
+        }
+        sample = sample.rename(columns=_SHORT_NAMES)
         with plt.rc_context(STYLE):
             grid = sns.pairplot(
                 sample,
-                hue=TARGET,
-                palette={0.0: BLUE, 1.0: ORANGE},
+                hue="Fluoride",
+                hue_order=list(classes.values()),
+                palette=[BLUE, ORANGE],
                 height=1.6,
                 corner=True,
                 plot_kws={"s": 4, "alpha": 0.3, "rasterized": True},
             )
         for axis in grid.figure.axes:
-            if axis.get_xlabel() in AXIS_LIMITS:
-                axis.set_xlim(AXIS_LIMITS[axis.get_xlabel()])
-            if axis.get_ylabel() in AXIS_LIMITS:
-                axis.set_ylim(AXIS_LIMITS[axis.get_ylabel()])
+            if axis.get_xlabel() in limits:
+                axis.set_xlim(limits[axis.get_xlabel()])
+            if axis.get_ylabel() in limits:
+                axis.set_ylim(limits[axis.get_ylabel()])
         return self.save(grid.figure, "pair_plot")
 
     def _pca_variance(self, features: pd.DataFrame, columns: list[str]) -> Path:

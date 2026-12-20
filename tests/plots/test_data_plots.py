@@ -93,3 +93,20 @@ def test_writes_figures(tmp_path, make, expected):
     assert {path.stem for path in paths} == expected
     assert all(path.stat().st_size > 1000 for path in paths)
     assert not plt.get_fignums()
+
+
+@pytest.mark.parametrize("method", ["_boxes", "_boxes_by_year"])
+def test_flat_box_panels_say_how_many_values_are_zero(tmp_path, monkeypatch, method):
+    frame = features()
+    frame["FE"] = [1.0] * 12 + [0.0] * (len(frame) - 12)
+    plotter = ExplorationPlotter(ArtifactStore(tmp_path))
+    titles = []
+    monkeypatch.setattr(
+        plotter,
+        "save",
+        lambda figure, name: titles.extend(a.get_title() for a in figure.axes),
+    )
+    getattr(plotter, method)(frame, ["FE", "PH"])
+    plt.close("all")
+    assert "FE (90% are 0)" in titles
+    assert not any("PH" in title and "are 0" in title for title in titles)
