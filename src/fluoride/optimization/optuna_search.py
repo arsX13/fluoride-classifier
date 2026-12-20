@@ -11,7 +11,12 @@ from sklearn.base import clone
 from sklearn.model_selection import cross_validate
 
 from fluoride.models.base import PipelineClassifier
-from fluoride.optimization.base import SCORING, OptimizationResult, SearchOptimizer
+from fluoride.optimization.base import (
+    SCORING,
+    OptimizationResult,
+    SearchOptimizer,
+    save_trials,
+)
 from fluoride.optimization.search_space import SearchSpace
 
 logger = logging.getLogger(__name__)
@@ -56,7 +61,7 @@ class OptunaOptimizer(SearchOptimizer):
             score = self.score(**scores)
             candidates.append(params)
             rows.append(params | scores | {"score": score})
-            pd.DataFrame(rows).to_csv(trials_path, index=False)
+            save_trials(pd.DataFrame(rows), trials_path)
             logger.info(
                 "%s trial %d/%d: score %.4f %s",
                 model.name,

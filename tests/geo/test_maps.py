@@ -122,3 +122,24 @@ def test_calcisols_255_is_missing(tmp_path):
 
 def test_india_bounds():
     assert INDIA_BOUNDS == (68.0, 6.0, 98.0, 38.0)
+
+
+def test_maps_are_rebuilt_when_the_source_changes(tmp_path):
+    store = ArtifactStore(tmp_path / "art")
+    values = []
+    for name, value in (("first", 1.0), ("second", 2.0)):
+        folder = tmp_path / name
+        folder.mkdir()
+        write_tif(folder / "2004.tif", np.full((2, 2), value))
+        rainfall = RainfallMaps("unused", folder, store, Downloader())
+        path = rainfall.build(range(2004, 2005))[2004]
+        values.append(RasterMap.read(path).data[0, 0])
+    assert values == [1.0, 2.0]
+
+
+def test_calcisols_is_rebuilt_when_the_source_changes(tmp_path):
+    store = ArtifactStore(tmp_path / "art")
+    for name, value in (("a.tif", 1), ("b.tif", 2)):
+        source = write_tif(tmp_path / name, [[value]], dtype="uint8")
+        out = CalcisolsMap(str(source), store).build()
+        assert RasterMap.read(out).data[0, 0] == value

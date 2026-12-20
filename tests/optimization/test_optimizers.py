@@ -106,3 +106,18 @@ def test_interrupted_optuna_keeps_finished_trials(tmp_path, toy, monkeypatch):
             rf_model(), SearchSpace.from_config(SPEC), *toy, tmp_path / "t.csv"
         )
     assert len(pd.read_csv(tmp_path / "t.csv")) == 2
+
+
+@pytest.mark.parametrize("method", ["random", "optuna"])
+def test_locked_trials_file_does_not_stop_the_search(
+    tmp_path, toy, monkeypatch, caplog, method
+):
+    def locked(*args, **kwargs):
+        raise PermissionError("open in Excel")
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", locked)
+    result = optimizer(method).optimize(
+        rf_model(), SearchSpace.from_config(SPEC), *toy, tmp_path / "t.csv"
+    )
+    assert len(result.trials) == 3
+    assert "close it" in caplog.text

@@ -85,8 +85,13 @@ Everything that changes a run is in `config/default.yaml`, with comments:
 | `ensemble` | On/off, `soft_voting` or `stacking`, weights |
 | `figures` | Which figure groups to draw |
 
-A misspelled key or an impossible value stops the program before it starts,
-naming the setting.
+A misspelled section or key, or an out-of-range setting, stops the program before
+it starts, naming it. Model parameter values themselves are checked only when
+that model is trained.
+
+After changing data, cleaning, features, the split or the ensemble settings, run
+`fluoride train` again; `evaluate` and `plot` refuse outdated models. Maps are
+rebuilt when their source changes.
 
 To use your own yearly precipitation maps instead of downloading, set
 `paths.rainfall_dir` to a folder of files named `<year>...tif`, one or more per
@@ -125,6 +130,10 @@ AdaBoost accuracy and recall within 0.01 (`pytest -m slow`).
   have samples in the training set. Scores for wells never seen before would
   likely be lower.
 - "Not detected" fluoride is counted as 0.
+- The final network holds out 10% of the training rows to draw its training
+  curve; the tree models use all of them.
+- `fluoride plot` retrains every model several times for the learning curves,
+  which is slow for the network. Use `--group` to draw only what you need.
 - Per-state figures use all rows, including the ones used for training.
 - AdaBoost uses the `SAMME.R` variant of the report, which needs scikit-learn
   older than 1.6.

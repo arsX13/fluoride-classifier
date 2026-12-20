@@ -22,9 +22,10 @@ class CalcisolsMap:
         self.store = store
 
     def build(self) -> Path:
-        """Return the map, reading it from the source only the first time."""
+        """Return the map; it is read again only if the source changes."""
         target = self.store.map("calcisols")
-        if target.exists():
+        if RasterMap.is_built(target, self.url):
+            logger.info("Keeping the existing Calcisols map")
             return target
         remote = self.url.startswith("http")
         source = f"/vsicurl/{self.url}" if remote else self.url
@@ -32,5 +33,5 @@ class CalcisolsMap:
         with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
             window = RasterMap.read(source, INDIA_BOUNDS)
         window.data[window.data == _NO_DATA] = np.nan
-        window.write(target)
+        window.write_from(target, self.url)
         return target

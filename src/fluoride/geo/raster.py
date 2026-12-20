@@ -54,6 +54,23 @@ class RasterMap:
         data[np.ma.getmaskarray(values)] = np.nan
         return cls(data, dataset.window_transform(window))
 
+    @staticmethod
+    def is_built(path: Path, source: str) -> bool:
+        """Whether ``path`` exists and was made from ``source``."""
+        note = path.with_suffix(".source")
+        return (
+            path.exists()
+            and note.exists()
+            and note.read_text(encoding="utf-8") == source
+        )
+
+    def write_from(self, path: Path, source: str) -> None:
+        """Save the map and note what it was made from."""
+        note = path.with_suffix(".source")
+        note.unlink(missing_ok=True)
+        self.write(path)
+        note.write_text(source, encoding="utf-8")
+
     def write(self, path: Path) -> None:
         """Save as a compressed GeoTIFF; a failed write leaves no file behind."""
         temporary = path.with_name(path.name + ".part")

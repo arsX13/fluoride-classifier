@@ -23,6 +23,7 @@ class FluorideClassifier(ABC):
 
     name: str
     feature_names: tuple[str, ...] = ()
+    fingerprint: str = ""  # identifies what the model was built from
 
     @abstractmethod
     def fit(self, X: np.ndarray, y: np.ndarray, feature_names: Sequence[str]) -> Self:

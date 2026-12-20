@@ -35,12 +35,15 @@ class RainfallMaps:
 
     def build(self, years: range) -> dict[int, Path]:
         """Return the map of every year, creating the ones that do not exist."""
+        source = str(self.rainfall_dir or self.url_template)
         paths = {}
         for year in years:
             target = self.store.map(f"precipitation_{year}")
-            if not target.exists():
+            if RasterMap.is_built(target, source):
+                logger.info("Keeping the existing map for %d", year)
+            else:
                 logger.info("Building precipitation map for %d", year)
-                RasterMap.mean(self._sources(year)).write(target)
+                RasterMap.mean(self._sources(year)).write_from(target, source)
             paths[year] = target
         return paths
 

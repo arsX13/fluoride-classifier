@@ -9,7 +9,12 @@ import pandas as pd
 from sklearn.model_selection import RandomizedSearchCV
 
 from fluoride.models.base import PipelineClassifier
-from fluoride.optimization.base import SCORING, OptimizationResult, SearchOptimizer
+from fluoride.optimization.base import (
+    SCORING,
+    OptimizationResult,
+    SearchOptimizer,
+    save_trials,
+)
 from fluoride.optimization.search_space import SearchSpace
 
 logger = logging.getLogger(__name__)
@@ -59,6 +64,6 @@ class RandomSearchOptimizer(SearchOptimizer):
             candidates.append(params)
             rows.append(params | scores | {"score": self.score(**scores)})
         trials = pd.DataFrame(rows)
-        trials.to_csv(trials_path, index=False)
+        save_trials(trials, trials_path)
         best = candidates[int(trials["score"].idxmax())]
         return OptimizationResult({**model.params, **best}, trials)

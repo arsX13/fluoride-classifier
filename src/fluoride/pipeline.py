@@ -1,5 +1,6 @@
 """The stages of the program; each reads and writes files under ``artifacts``."""
 
+import hashlib
 import json
 import logging
 from abc import ABC, abstractmethod
@@ -15,7 +16,7 @@ from fluoride.data.splitting import DatasetSplitter, DataSplit
 from fluoride.evaluation.comparison import BaselineComparison
 from fluoride.evaluation.evaluator import EvaluationResult, ModelEvaluator
 from fluoride.evaluation.state_scorer import StateScorer
-from fluoride.exceptions import ConfigError
+from fluoride.exceptions import ConfigError, MissingArtifactError
 from fluoride.geo.boundaries import IndiaBoundaries
 from fluoride.geo.calcisols import CalcisolsMap
 from fluoride.geo.download import Downloader
@@ -85,10 +86,30 @@ class ModelStage(Stage, ABC):
             self.config.features.columns, split.test_size, split.seed
         ).split(features)
 
-    def _load(self, name: str) -> FluorideClassifier:
-        return FluorideClassifier.load(
+    def _fingerprint(self, name: str, split: DataSplit) -> str:
+        """Identifies the training rows and, for the ensemble, its settings."""
+        digest = hashlib.sha256(split.X_train.tobytes() + split.y_train.tobytes())
+        if name == ENSEMBLE:
+            ensemble = self.config.ensemble
+            members = self.config.enabled_models
+            settings: list[object] = [ensemble.method, members]
+            if ensemble.method == "stacking":
+                settings.append(ensemble.stacking_folds)
+            else:
+                settings.append([ensemble.weights[member] for member in members])
+            digest.update(json.dumps(settings).encode())
+        return digest.hexdigest()
+
+    def _load(self, name: str, split: DataSplit) -> FluorideClassifier:
+        model = FluorideClassifier.load(
             self.store.model(name), self.config.features.columns
         )
+        if model.fingerprint != self._fingerprint(name, split):
+            raise MissingArtifactError(
+                f"The data, split or settings changed since '{name}' was trained; "
+                "run 'fluoride train' again"
+            )
+        return model
 
 
 class CleanStage(Stage):
@@ -159,6 +180,7 @@ class TrainStage(ModelStage):
         # Whatever was built from the old models is out of date from here on.
         self.store.model(ENSEMBLE).unlink(missing_ok=True)
         self.store.result(ENSEMBLE).unlink(missing_ok=True)
+        self.store.comparison.unlink(missing_ok=True)
         for name in self.names:
             self._train(name, split)
         if self.config.ensemble.enabled:
@@ -184,22 +206,24 @@ class TrainStage(ModelStage):
         logger.info("%s parameters (%s): %s", name, method, result.best_params)
         final = model.with_params(result.best_params)
         final.fit(split.X_train, split.y_train, split.feature_names)
+        final.fingerprint = self._fingerprint(name, split)
         final.save(self.store.model(name))
 
     def _build_ensemble(self, split: DataSplit) -> None:
-        names = self.config.enabled_models
-        if not all(self.store.model(name).exists() for name in names):
-            logger.info("Ensemble not built: some models are not trained yet")
-            return
         members = []
-        for name in names:
-            member = self._load(name)
+        for name in self.config.enabled_models:
+            try:
+                member = self._load(name, split)
+            except MissingArtifactError as error:
+                logger.warning("Ensemble not built: %s", error)
+                return
             assert isinstance(member, PipelineClassifier)
             members.append(member)
         ensemble = create_ensemble(
             self.config.ensemble, members, self.config.split.seed
         )
         ensemble.fit(split.X_train, split.y_train, split.feature_names)
+        ensemble.fingerprint = self._fingerprint(ENSEMBLE, split)
         ensemble.save(self.store.model(ENSEMBLE))
 
 
@@ -218,7 +242,9 @@ class EvaluateStage(ModelStage):
         evaluator = ModelEvaluator(self.score)
         results = []
         for name in names:
-            result = evaluator.evaluate(self._load(name), split.X_test, split.y_test)
+            result = evaluator.evaluate(
+                self._load(name, split), split.X_test, split.y_test
+            )
             self.store.result(name).write_text(
                 json.dumps(result.to_dict(), indent=2), encoding="utf-8"
             )
@@ -286,7 +312,7 @@ class PlotStage(ModelStage):
         everything = features[list(split.feature_names)].to_numpy(dtype="float32")
         plotter = ModelResultPlotter(self.store, self.score)
         for name in self.names:
-            model = self._load(name)
+            model = self._load(name, split)
             assert isinstance(model, PipelineClassifier)
             scores = StateScorer().score(
                 states, features[TARGET], model.predict(everything)

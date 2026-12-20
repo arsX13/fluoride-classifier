@@ -113,3 +113,45 @@ def test_locked_output_is_one_line(tiny_config, capsys, monkeypatch):
     monkeypatch.setattr(pipeline.CleanStage, "run", locked)
     assert main(["clean", "--config", str(tiny_config)]) == 1
     assert "clean.parquet" in capsys.readouterr().err
+
+
+FAST = ["--optimize", "none"]
+
+
+def train(config, *extra):
+    assert main(["train", *FAST, *extra, "--config", str(config)]) == 0
+
+
+def test_changed_features_are_refused(tiny_config, capsys):
+    prepare(tiny_config)
+    train(tiny_config)
+    path = artifacts(tiny_config) / "data/features.parquet"
+    pd.read_parquet(path).iloc[1:].to_parquet(path)
+    assert main(["evaluate", "--config", str(tiny_config)]) == 1
+    assert "fluoride train" in capsys.readouterr().err
+
+
+def test_changed_ensemble_settings_are_refused(tiny_config, capsys):
+    prepare(tiny_config)
+    train(tiny_config)
+    text = tiny_config.read_text(encoding="utf-8")
+    tiny_config.write_text(text.replace("soft_voting", "stacking"), encoding="utf-8")
+    assert main(["evaluate", "--config", str(tiny_config)]) == 1
+    assert "fluoride train" in capsys.readouterr().err
+
+
+def test_ensemble_is_not_built_from_outdated_members(tiny_config):
+    prepare(tiny_config)
+    train(tiny_config)
+    path = artifacts(tiny_config) / "data/features.parquet"
+    pd.read_parquet(path).iloc[1:].to_parquet(path)
+    train(tiny_config, "--model", "adaboost")
+    assert not ArtifactStore(artifacts(tiny_config)).model("ensemble").exists()
+
+
+def test_training_removes_the_old_comparison(tiny_config):
+    prepare(tiny_config)
+    store = ArtifactStore(artifacts(tiny_config))
+    store.comparison.write_text("old")
+    train(tiny_config)
+    assert not store.comparison.exists()

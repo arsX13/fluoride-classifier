@@ -1,5 +1,6 @@
 """The common interface of the three ways of choosing parameters."""
 
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,8 @@ from fluoride.config import ModelConfig
 from fluoride.models.base import PipelineClassifier
 from fluoride.optimization.objective import CompositeScore
 from fluoride.optimization.search_space import SearchSpace
+
+logger = logging.getLogger(__name__)
 
 SCORING = {"recall": "recall", "accuracy": "accuracy", "auc": "roc_auc"}
 
@@ -83,6 +86,14 @@ class SearchOptimizer(Optimizer, ABC):
         if "history_fraction" in model.params:
             model = model.with_params({"history_fraction": 0.0})
         return clone(model.pipeline)
+
+
+def save_trials(trials: pd.DataFrame, path: Path) -> None:
+    """Write the trials file; a file locked by Excel must not stop a search."""
+    try:
+        trials.to_csv(path, index=False)
+    except PermissionError:
+        logger.warning("Cannot write %s; close it to get the trials saved", path)
 
 
 def create_optimizer(
