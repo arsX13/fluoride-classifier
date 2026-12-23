@@ -28,6 +28,7 @@ def test_default_loads():
         (lambda d: d["models"].update({"a/b": d["models"]["adaboost"]}), "a/b"),
         (lambda d: d["cleaning"].pop("ph_max"), "ph_max"),
         (lambda d: d["ensemble"].update(method="bagging"), "bagging"),
+        (lambda d: d["tracking"].update(experiment=""), "experiment"),
         (lambda d: d["figures"].update(groups=["pies"]), "pies"),
         (
             lambda d: d["models"]["random_forest"]["search_space"][

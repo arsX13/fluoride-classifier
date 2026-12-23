@@ -70,6 +70,8 @@ def build(root, config):
     network["search_space"] = {
         "dropout": {"type": "float", "low": 0.1, "high": 0.4},
     }
+    # Switched on by the tests that need it, as creating the database is slow.
+    config["tracking"] |= {"enabled": False, "folder": "tracking"}
     path = root / "config.yaml"
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
     return path

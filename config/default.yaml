@@ -117,3 +117,9 @@ ensemble:
 
 figures:
   groups: [exploration, maps, models, trials, comparison]
+
+# Every training is recorded with MLflow; "fluoride ui" shows the runs in a browser.
+tracking:
+  enabled: true
+  experiment: fluoride
+  folder: "../tracking"   # holds the database and copies of models and figures

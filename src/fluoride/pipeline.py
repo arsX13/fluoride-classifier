@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 from abc import ABC, abstractmethod
+from dataclasses import asdict
 
 import pandas as pd
 
@@ -33,6 +34,7 @@ from fluoride.plots.exploration import ExplorationPlotter
 from fluoride.plots.maps import MapPlotter
 from fluoride.plots.model_results import ModelResultPlotter
 from fluoride.plots.trials import TrialPlotter
+from fluoride.tracking import RunRecorder
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +70,7 @@ class ModelStage(Stage, ABC):
                 f"choose from {', '.join(config.enabled_models)}"
             )
         self.only = only
+        self.recorder = RunRecorder(config.tracking, store.mlflow_runs)
 
     @property
     def names(self) -> list[str]:
@@ -183,10 +186,29 @@ class TrainStage(ModelStage):
         self.store.model(ENSEMBLE).unlink(missing_ok=True)
         self.store.result(ENSEMBLE).unlink(missing_ok=True)
         self.store.comparison.unlink(missing_ok=True)
-        for name in self.names:
-            self._train(name, split)
-        if self.config.ensemble.enabled:
-            self._build_ensemble(split)
+        sizes = {"train_rows": len(split.y_train), "test_rows": len(split.y_test)}
+        with self.recorder.training(
+            asdict(self.config), [*self.names, ENSEMBLE], self._settings() | sizes
+        ):
+            reports = [self.store.cleaning_report, self.store.feature_report]
+            self.recorder.files(None, reports, "data")
+            for name in self.names:
+                with self.recorder.model(name):
+                    self._train(name, split)
+            if self.config.ensemble.enabled:
+                self._build_ensemble(split)
+
+    def _settings(self) -> dict[str, object]:
+        """The settings that are worth comparing between runs."""
+        return {
+            "features": ", ".join(self.config.features.columns),
+            "optimization": self.config.optimization.method,
+            **asdict(self.config.split),
+            **{
+                f"weight_{key}": value
+                for key, value in asdict(self.config.optimization.weights).items()
+            },
+        }
 
     def _train(self, name: str, split: DataSplit) -> None:
         settings = self.config.models[name]
@@ -210,6 +232,11 @@ class TrainStage(ModelStage):
         final.fit(split.X_train, split.y_train, split.feature_names)
         final.fingerprint = self._fingerprint(name, split)
         final.save(self.store.model(name))
+        self.recorder.params(name, final.params)
+        self.recorder.trials(name, result.trials)
+        self.recorder.history(name, final.history or {})
+        self.recorder.files(name, [self.store.trials(name)], "trials")
+        self.recorder.files(name, [self.store.model(name)], "model")
 
     def _build_ensemble(self, split: DataSplit) -> None:
         members = []
@@ -221,12 +248,14 @@ class TrainStage(ModelStage):
                 return
             assert isinstance(member, PipelineClassifier)
             members.append(member)
-        ensemble = create_ensemble(
-            self.config.ensemble, members, self.config.split.seed
-        )
-        ensemble.fit(split.X_train, split.y_train, split.feature_names)
-        ensemble.fingerprint = self._fingerprint(ENSEMBLE, split)
-        ensemble.save(self.store.model(ENSEMBLE))
+        settings = self.config.ensemble
+        with self.recorder.model(ENSEMBLE):
+            ensemble = create_ensemble(settings, members, self.config.split.seed)
+            ensemble.fit(split.X_train, split.y_train, split.feature_names)
+            ensemble.fingerprint = self._fingerprint(ENSEMBLE, split)
+            ensemble.save(self.store.model(ENSEMBLE))
+            self.recorder.params(ENSEMBLE, asdict(settings))
+            self.recorder.files(ENSEMBLE, [self.store.model(ENSEMBLE)], "model")
 
 
 class EvaluateStage(ModelStage):
@@ -259,10 +288,20 @@ class EvaluateStage(ModelStage):
                 result.score,
             )
             results.append(result)
+            (true_neg, false_pos), (false_neg, true_pos) = result.confusion
+            counts = {
+                "true_negatives": true_neg,
+                "false_positives": false_pos,
+                "false_negatives": false_neg,
+                "true_positives": true_pos,
+            }
+            self.recorder.scores(name, result.to_dict() | counts)
+            self.recorder.files(name, [self.store.result(name)], "scores")
         if self.only is None:
             BaselineComparison().table(results).to_csv(
                 self.store.comparison, index=False
             )
+            self.recorder.files(None, [self.store.comparison])
 
 
 class PlotStage(ModelStage):
@@ -297,15 +336,19 @@ class PlotStage(ModelStage):
         return IndiaBoundaries(paths.country_shape, paths.state_shape)
 
     def _exploration(self, features: pd.DataFrame) -> None:
-        ExplorationPlotter(self.store).plot(features, self.config.features.columns)
+        paths = ExplorationPlotter(self.store).plot(
+            features, self.config.features.columns
+        )
+        self.recorder.files(None, paths, "figures/exploration")
 
     def _maps(self, features: pd.DataFrame) -> None:
-        MapPlotter(
+        paths = MapPlotter(
             self.store,
             self._boundaries(),
             self.store.require(self.store.map("rainfall_average"), "maps"),
             self.store.require(self.store.map("calcisols"), "maps"),
         ).plot(features)
+        self.recorder.files(None, paths, "figures/maps")
 
     def _models(self, features: pd.DataFrame) -> None:
         split = self._split(features)
@@ -319,13 +362,15 @@ class PlotStage(ModelStage):
             scores = StateScorer().score(
                 states, features[TARGET], model.predict(everything)
             )
-            plotter.plot(model, split, scores, boundaries)
+            paths = plotter.plot(model, split, scores, boundaries)
+            self.recorder.files(name, paths, "figures")
 
     def _trials(self, features: pd.DataFrame) -> None:
         plotter = TrialPlotter(self.store)
         for name in self.names:
             path = self.store.trials(name)
-            plotter.plot(name, pd.read_csv(path) if path.exists() else pd.DataFrame())
+            trials = pd.read_csv(path) if path.exists() else pd.DataFrame()
+            self.recorder.files(name, plotter.plot(name, trials), "figures")
 
     def _result(self, name: str) -> EvaluationResult:
         path = self.store.require(self.store.result(name), "evaluate")
@@ -335,4 +380,5 @@ class PlotStage(ModelStage):
         results = [self._result(name) for name in self.names]
         with_ensemble = self.config.ensemble.enabled and self.only is None
         ensemble = self._result(ENSEMBLE) if with_ensemble else None
-        ComparisonPlotter(self.store).plot(results, ensemble)
+        paths = ComparisonPlotter(self.store).plot(results, ensemble)
+        self.recorder.files(None, paths, "figures/comparison")

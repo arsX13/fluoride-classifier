@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import subprocess
 import sys
 import warnings
 from collections.abc import Sequence
@@ -14,7 +15,7 @@ from fluoride.config import (
     OPTIMIZATION_METHODS,
     ProjectConfig,
 )
-from fluoride.exceptions import FluorideError
+from fluoride.exceptions import FluorideError, MissingArtifactError
 
 DEFAULT_CONFIG = Path("config/default.yaml")
 COMMANDS = {
@@ -25,6 +26,7 @@ COMMANDS = {
     "evaluate": "score the models on the test rows",
     "plot": "draw the figures",
     "run": "all of the above, in order",
+    "ui": "show the recorded runs in the browser",
 }
 
 
@@ -56,6 +58,8 @@ def _parser() -> argparse.ArgumentParser:
             )
         if name in ("train", "run"):
             command.add_argument("--optimize", choices=OPTIMIZATION_METHODS)
+        if name == "ui":
+            command.add_argument("--port", type=int, default=5000)
         if name == "plot":
             command.add_argument("--group", choices=FIGURE_GROUPS)
     return parser
@@ -75,12 +79,37 @@ def _parse(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str]]:
     return args, rest
 
 
+def _show_runs(config: ProjectConfig, port: int) -> None:
+    """Serve MLflow's web page to this computer until Ctrl+C."""
+    from fluoride.tracking import NO_TELEMETRY, database_path, database_uri
+
+    folder = config.tracking.folder
+    if not database_path(folder).exists():
+        raise MissingArtifactError(
+            f"No runs are recorded in {folder}; run 'fluoride train' first"
+        )
+    print(f"Open http://127.0.0.1:{port} in your browser. Stop with Ctrl+C.")
+    command = [sys.executable, "-m", "mlflow", "ui", "--host", "127.0.0.1"]
+    command += ["--port", str(port), "--backend-store-uri", database_uri(folder)]
+    try:
+        code = subprocess.call(command, cwd=folder, env=os.environ | NO_TELEMETRY)
+    except KeyboardInterrupt:
+        return
+    if code:
+        raise FluorideError(
+            f"The web page stopped; if port {port} is in use, try --port {port + 1}"
+        )
+
+
 def _run(args: argparse.Namespace, overrides: list[str]) -> None:
+    config = ProjectConfig.load(args.config, overrides)
+    if args.command == "ui":
+        _show_runs(config, args.port)
+        return
     # Imported here so that --help answers without loading the heavy libraries.
     from fluoride import pipeline
     from fluoride.models.builder import check_models
 
-    config = ProjectConfig.load(args.config, overrides)
     check_models(config)
     store = ArtifactStore(config.paths.artifacts)
     only = getattr(args, "model", None)

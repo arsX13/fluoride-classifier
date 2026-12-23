@@ -48,6 +48,11 @@ class ArtifactStore:
         """Old against new scores."""
         return self._path("results", "comparison.csv")
 
+    @property
+    def mlflow_runs(self) -> Path:
+        """Which MLflow run each model was trained in."""
+        return self._path("results", "mlflow_runs.json")
+
     def map(self, name: str) -> Path:
         """A GeoTIFF map."""
         return self._path("maps", f"{name}.tif")

@@ -114,6 +114,15 @@ class FiguresConfig:
     groups: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class TrackingConfig:
+    """Where runs are recorded with MLflow."""
+
+    enabled: bool
+    experiment: str
+    folder: Path
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ConfigError(message)
@@ -161,6 +170,7 @@ class ProjectConfig:
     optimization: OptimizationConfig
     ensemble: EnsembleConfig
     figures: FiguresConfig
+    tracking: TrackingConfig
 
     @classmethod
     def load(cls, path: Path, overrides: Sequence[str] = ()) -> "ProjectConfig":
@@ -206,6 +216,7 @@ class ProjectConfig:
             ),
             calcisols_url=calcisols,
         )
+        tracking = _build(TrackingConfig, data["tracking"], "tracking")
         optimization = data["optimization"]
         _check_keys(optimization, {"method", "weights"}, "optimization")
         return cls(
@@ -225,6 +236,7 @@ class ProjectConfig:
             ),
             ensemble=_build(EnsembleConfig, data["ensemble"], "ensemble"),
             figures=_build(FiguresConfig, data["figures"], "figures"),
+            tracking=replace(tracking, folder=resolve(tracking.folder)),
         )
 
     @property
@@ -256,6 +268,7 @@ class ProjectConfig:
         _require(bool(self.enabled_models), "No model is enabled")
         self._validate_optimization()
         self._validate_ensemble()
+        _require(bool(self.tracking.experiment), "tracking.experiment is empty")
         unknown = sorted(set(self.figures.groups) - set(FIGURE_GROUPS))
         _require(not unknown, f"Unknown figures.groups: {', '.join(unknown)}")
 
