@@ -143,7 +143,8 @@ Every `fluoride train` is recorded with [MLflow](https://mlflow.org) in `trackin
 fluoride ui
 ```
 
-Then open <http://127.0.0.1:5000> and choose the experiment `fluoride`. The page is
+Then open the link it prints, which leads to the list of runs. If you start from
+MLflow's own home page instead, choose "Model training" at the top left. The page is
 visible only on this computer, and MLflow's usage reporting is switched off.
 
 Each training is one main run with a run inside it for every model and the ensemble:

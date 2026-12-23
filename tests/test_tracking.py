@@ -153,12 +153,29 @@ def test_ui_command(tiny_config, monkeypatch, capsys):
     assert main(["ui", *config]) == 1  # nothing recorded yet
     assert "fluoride train" in capsys.readouterr().err
     folder = tiny_config.parent / "tracking"
-    folder.mkdir()
-    (folder / "mlflow.db").touch()
+    recorder = RunRecorder(
+        TrackingConfig(True, "fluoride", folder), tiny_config.parent / "runs.json"
+    )
+    with recorder.training(SETTINGS, [], {}):
+        pass
     assert main(["ui", "--port", "5055", *config]) == 0
     ((args, options),) = calls
     assert args[args.index("--host") + 1] == "127.0.0.1"
     assert args[args.index("--port") + 1] == "5055"
     assert args[args.index("--backend-store-uri") + 1] == database_uri(folder)
     assert options["env"]["MLFLOW_DISABLE_TELEMETRY"] == "true"
-    assert "http://127.0.0.1:5055" in capsys.readouterr().out
+    # MLflow's start page is about chatbots; the link must lead to the runs.
+    page = "http://127.0.0.1:5055/#/experiments/1/runs?workflowType=machine_learning"
+    assert page in capsys.readouterr().out
+    assert main(["ui", "tracking.experiment=other", *config]) == 1
+
+
+@pytest.mark.parametrize("content", ["", "{", "[]", '{"main": null}'])
+def test_damaged_index_is_ignored(cfg, tmp_path, content):
+    index = tmp_path / "runs.json"
+    index.write_text(content)
+    recorder = RunRecorder(cfg, index)
+    recorder.scores("forest", {"recall": 1.0})
+    with recorder.training(SETTINGS, ["forest"], {}), recorder.model("forest"):
+        pass
+    assert "forest" in json.loads(index.read_text())["models"]

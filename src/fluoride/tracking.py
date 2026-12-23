@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 from fluoride.config import TrackingConfig
+from fluoride.exceptions import MissingArtifactError
 
 if TYPE_CHECKING:
     from mlflow import MlflowClient
@@ -37,6 +38,30 @@ def database_path(folder: Path) -> Path:
 def database_uri(folder: Path) -> str:
     """The database as MLflow wants it written."""
     return f"sqlite:///{database_path(folder).as_posix()}"
+
+
+def runs_page(cfg: TrackingConfig, port: int) -> str:
+    """The address of the experiment's list of runs on the local web page.
+
+    Raises:
+        MissingArtifactError: If nothing has been recorded.
+    """
+    from mlflow import MlflowClient
+
+    experiment = None
+    if database_path(cfg.folder).exists():
+        client = MlflowClient(database_uri(cfg.folder))
+        experiment = client.get_experiment_by_name(cfg.experiment)
+    if experiment is None:
+        raise MissingArtifactError(
+            f"No runs of '{cfg.experiment}' are recorded in {cfg.folder}; "
+            "run 'fluoride train' first"
+        )
+    # Without the workflow type, MLflow opens its page for chatbots.
+    return (
+        f"http://127.0.0.1:{port}/#/experiments/{experiment.experiment_id}"
+        "/runs?workflowType=machine_learning"
+    )
 
 
 def _optional(method: Callable[..., None]) -> Callable[..., None]:
@@ -67,9 +92,7 @@ class RunRecorder:
         self.index = index
         self.active = cfg.enabled
         self._client: MlflowClient | None = None
-        self._runs: dict[str, Any] = {"main": None, "models": {}}
-        if index.exists():
-            self._runs = json.loads(index.read_text(encoding="utf-8"))
+        self._runs = self._read_index()
 
     @contextmanager
     def training(
@@ -196,6 +219,13 @@ class RunRecorder:
     def _run(self, name: str | None) -> str | None:
         """The run to add to, or None if the training was not recorded."""
         return self._runs["main"] if name is None else self._runs["models"].get(name)
+
+    def _read_index(self) -> dict[str, Any]:
+        try:
+            runs = json.loads(self.index.read_text(encoding="utf-8"))
+            return {"main": runs["main"], "models": dict(runs["models"])}
+        except (OSError, ValueError, KeyError, TypeError):  # absent or damaged
+            return {"main": None, "models": {}}
 
     def _save_index(self) -> None:
         self.index.write_text(json.dumps(self._runs, indent=2), encoding="utf-8")

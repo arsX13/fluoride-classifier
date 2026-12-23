@@ -15,7 +15,7 @@ from fluoride.config import (
     OPTIMIZATION_METHODS,
     ProjectConfig,
 )
-from fluoride.exceptions import FluorideError, MissingArtifactError
+from fluoride.exceptions import FluorideError
 
 DEFAULT_CONFIG = Path("config/default.yaml")
 COMMANDS = {
@@ -81,18 +81,16 @@ def _parse(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str]]:
 
 def _show_runs(config: ProjectConfig, port: int) -> None:
     """Serve MLflow's web page to this computer until Ctrl+C."""
-    from fluoride.tracking import NO_TELEMETRY, database_path, database_uri
+    from fluoride.tracking import NO_TELEMETRY, database_uri, runs_page
 
     folder = config.tracking.folder
-    if not database_path(folder).exists():
-        raise MissingArtifactError(
-            f"No runs are recorded in {folder}; run 'fluoride train' first"
-        )
-    print(f"Open http://127.0.0.1:{port} in your browser. Stop with Ctrl+C.")
+    os.environ.update(NO_TELEMETRY)
+    page = runs_page(config.tracking, port)
+    print(f"Open this page in your browser (stop with Ctrl+C):\n{page}", flush=True)
     command = [sys.executable, "-m", "mlflow", "ui", "--host", "127.0.0.1"]
     command += ["--port", str(port), "--backend-store-uri", database_uri(folder)]
     try:
-        code = subprocess.call(command, cwd=folder, env=os.environ | NO_TELEMETRY)
+        code = subprocess.call(command, cwd=folder, env=dict(os.environ))
     except KeyboardInterrupt:
         return
     if code:
