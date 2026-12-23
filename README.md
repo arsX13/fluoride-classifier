@@ -37,6 +37,7 @@ Run them from this folder.
 | `fluoride evaluate` | Scores the models on the test rows | `results/*.json`, `results/comparison.csv` |
 | `fluoride plot` | Draws the figures | `figures/` |
 | `fluoride run` | All of the above | |
+| `fluoride ui` | Shows the recorded runs in the browser | |
 
 The first `fluoride maps` downloads about 4.6 GB from WorldClim and reads the
 India part of the SoilGrids map. Both are kept, so it happens once.
@@ -45,9 +46,11 @@ Options:
 
 - `--optimize optuna|random|none` (train, run): how parameters are chosen.
 - `--no-ensemble` / `--ensemble` (train, evaluate, plot, run).
-- `--model random_forest|adaboost|neural_network` (train, evaluate, run).
+- `--model NAME` (train, evaluate, run): only this model of the config file.
 - `--group exploration|maps|models|trials|comparison` (plot).
 - `--config PATH`: another configuration file. `-v`: more detail.
+- `section.key=value`: any setting of the config file, for this run only, such as
+  `fluoride train split.seed=7 models.adaboost.trials=10`.
 
 A quick first run with the report's parameters and no search:
 
@@ -61,7 +64,7 @@ fluoride run --optimize none
   is saved as soon as it finishes.
 - `random`: random search with the same ranges and score. Its trials are saved
   only when the whole search ends.
-- `none`: no search; uses `models.<name>.params`.
+- `none`: no search; uses `models.<name>.estimator` as it is.
 
 Both searches rank parameters by cross-validation on the training rows only:
 
@@ -80,22 +83,78 @@ Everything that changes a run is in `config/default.yaml`, with comments:
 | `cleaning` | Value limits, "not detected" words, excluded site types |
 | `features` | Input columns, fluoride thresholds, first year |
 | `split` | Test share, random seed, PCA components |
-| `models` | Per model: on/off, folds, trials, parameters, search ranges |
+| `models` | Per model: on/off, folds, trials, estimator, search ranges |
 | `optimization` | Method and score weights |
 | `ensemble` | On/off, `soft_voting` or `stacking`, weights |
 | `figures` | Which figure groups to draw |
+| `tracking` | MLflow recording: on/off, experiment name, folder |
 
-A misspelled section or key, or an out-of-range setting, stops the program before
-it starts, naming it. Model parameter values themselves are checked only when
-that model is trained.
+A misspelled section or key, an out-of-range setting, or a model that cannot be
+built stops the program before it starts, naming the setting. The values of model
+parameters (such as `criterion: ginny`) are checked only when that model is trained.
 
-After changing data, cleaning, features, the split or the ensemble settings, run
+The file is read with [Hydra](https://hydra.cc), so a second file can hold only what
+differs. For example, `config/quick.yaml`, used with `--config config/quick.yaml`:
+
+```yaml
+defaults: [default, _self_]
+optimization: {method: none}
+```
+
+### Adding or swapping a model
+
+`_target_` names the class to create; the other keys are its arguments. Any
+scikit-learn classifier with `predict_proba` works, without writing Python. Add this
+under `models:`, and give it a weight under `ensemble.weights` or switch the
+ensemble off:
+
+```yaml
+  extra_trees:
+    enabled: true
+    cv_folds: 5
+    trials: 30
+    search_jobs: 4
+    estimator:
+      _target_: sklearn.ensemble.ExtraTreesClassifier
+      n_estimators: 256
+      class_weight: balanced
+      random_state: ${split.seed}
+    search_space:
+      min_samples_leaf: {type: int, low: 16, high: 512, log: true}
+```
+
+`_target_` can name any Python class or function, so only use config files you trust.
+
+After changing data, cleaning, features, the split, a model's `_target_` or the
+ensemble settings, run
 `fluoride train` again; `evaluate` and `plot` refuse outdated models. Maps are
 rebuilt when their source changes.
 
 To use your own yearly precipitation maps instead of downloading, set
 `paths.rainfall_dir` to a folder of files named `<year>...tif`, one or more per
 year from 2000 to 2018.
+
+## Browsing the runs
+
+Every `fluoride train` is recorded with [MLflow](https://mlflow.org) in `tracking/`.
+`fluoride evaluate` and `fluoride plot` add to the same run. To look at them:
+
+```powershell
+fluoride ui
+```
+
+Then open <http://127.0.0.1:5000> and choose the experiment `fluoride`. The page is
+visible only on this computer, and MLflow's usage reporting is switched off.
+
+Each training is one main run with a run inside it for every model and the ensemble:
+
+- Main run: the configuration, row counts, comparison table and general figures.
+- Model runs: parameters, test scores, search trials (`trial_*`), training history
+  (`epoch_*`), the saved model and its figures.
+
+`tracking/` is only a record: the program itself works with `artifacts/`, and goes on
+if recording fails. Each training adds copies of its models, so delete the folder when
+you no longer need the old runs. Use `tracking.enabled=false` to record nothing.
 
 ## Figures
 
