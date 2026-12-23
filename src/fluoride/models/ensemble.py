@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 from typing import Self
 
 import numpy as np
-from sklearn.base import clone
 from sklearn.ensemble import StackingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
@@ -64,10 +63,7 @@ class StackingEnsemble(EnsembleModel):
         """Train copies of the members fold by fold, then the combiner."""
         estimators = []
         for member in self.members:
-            pipeline = clone(member.pipeline)
-            if "history_fraction" in member.params:
-                pipeline.set_params(model__history_fraction=0.0)
-            estimators.append((member.name, pipeline))
+            estimators.append((member.name, member.without_history().pipeline))
         self.stack = StackingClassifier(
             estimators=estimators,
             final_estimator=LogisticRegression(),

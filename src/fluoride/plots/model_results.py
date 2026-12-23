@@ -6,7 +6,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.base import clone
 from sklearn.metrics import (
     ConfusionMatrixDisplay,
     accuracy_score,
@@ -51,9 +50,8 @@ class ModelResultPlotter(Plotter):
             self._learning_curve(model, split),
             self._states(model.name, state_scores, boundaries),
         ]
-        history = getattr(model, "history", None)
-        if history:
-            paths.append(self._history(model.name, history))
+        if model.history:
+            paths.append(self._history(model.name, model.history))
         return paths
 
     def _roc(self, model: PipelineClassifier, split: DataSplit) -> Path:
@@ -94,10 +92,8 @@ class ModelResultPlotter(Plotter):
 
     def _learning_curve(self, model: PipelineClassifier, split: DataSplit) -> Path:
         logger.info("Learning curve of %s (trains it many times)", model.name)
-        if "history_fraction" in model.params:
-            model = model.with_params({"history_fraction": 0.0})
         sizes, train, validation = learning_curve(
-            clone(model.pipeline),
+            model.without_history().pipeline,
             split.X_train,
             split.y_train,
             train_sizes=LEARNING_SIZES,

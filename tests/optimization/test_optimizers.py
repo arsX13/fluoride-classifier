@@ -3,9 +3,8 @@ import dataclasses
 import pandas as pd
 import pytest
 
-from conftest import DEFAULT_CONFIG
+from conftest import BOOST, DEFAULT_CONFIG, FOREST, NETWORK, make_model
 from fluoride.config import ProjectConfig
-from fluoride.models.factory import ModelFactory
 from fluoride.optimization import optuna_search
 from fluoride.optimization.base import FixedParameters, create_optimizer
 from fluoride.optimization.objective import CompositeScore
@@ -19,12 +18,7 @@ SPEC = {
 
 
 def rf_model():
-    return ModelFactory.create(
-        "random_forest",
-        {"n_estimators": 10, "min_samples_leaf": 2, "criterion": "gini"},
-        7,
-        42,
-    )
+    return make_model("random_forest", FOREST, n_estimators=10)
 
 
 def settings():
@@ -60,33 +54,31 @@ def test_search(tmp_path, toy, method):
 
 
 def test_search_keeps_fixed_network_params(tmp_path, toy):
-    model = ModelFactory.create(
-        "neural_network",
-        {
-            "neurons": 8,
-            "layers": 1,
-            "growth": 1.0,
-            "dropout": 0.1,
-            "learning_rate": 0.01,
-            "batch_size": 128,
-            "epochs": 2,
-            "history_fraction": 0.1,
-        },
-        7,
-        42,
-    )
+    model = make_model("neural_network", NETWORK, epochs=2, batch_size=128)
     space = SearchSpace.from_config({"dropout": {"type": "float", "low": 0, "high": 1}})
     result = optimizer("optuna").optimize(model, space, *toy, tmp_path / "t.csv")
-    assert result.best_params["history_fraction"] == 0.1
-    assert result.best_params["epochs"] == 2
+    assert list(result.best_params) == ["dropout"]
+    final = model.with_params(result.best_params).params
+    assert final["history_fraction"] == 0.1 and final["epochs"] == 2
+
+
+@pytest.mark.parametrize("method", ["random", "optuna"])
+def test_search_reaches_nested_parameters(tmp_path, toy, method):
+    spec = {"estimator__max_depth": {"type": "int", "low": 1, "high": 3}}
+    result = optimizer(method).optimize(
+        make_model("adaboost", BOOST, n_estimators=5),
+        SearchSpace.from_config(spec),
+        *toy,
+        tmp_path / "t.csv",
+    )
+    assert result.best_params["estimator__max_depth"] in (1, 2, 3)
 
 
 def test_none_keeps_config_params(tmp_path, toy):
-    model = rf_model()
     result = FixedParameters().optimize(
-        model, SearchSpace.from_config(SPEC), *toy, tmp_path / "t.csv"
+        rf_model(), SearchSpace.from_config(SPEC), *toy, tmp_path / "t.csv"
     )
-    assert result.best_params == model.params and result.trials.empty
+    assert result.best_params == {} and result.trials.empty
     assert not (tmp_path / "t.csv").exists()
 
 

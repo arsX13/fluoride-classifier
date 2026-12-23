@@ -1,32 +1,22 @@
 """Typed, validated access to the YAML configuration file."""
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
-import yaml
+from hydra import compose, initialize_config_dir
+from hydra.errors import HydraException
+from omegaconf import OmegaConf
+from omegaconf.errors import OmegaConfBaseException
+from yaml import YAMLError
 
-from fluoride.exceptions import ConfigError
+from fluoride.exceptions import ConfigError, one_line
 
 OPTIMIZATION_METHODS = ("optuna", "random", "none")
 ENSEMBLE_METHODS = ("soft_voting", "stacking")
 FIGURE_GROUPS = ("exploration", "maps", "models", "trials", "comparison")
-MODEL_PARAMS = {
-    "random_forest": {"n_estimators", "min_samples_leaf", "criterion"},
-    "adaboost": {"n_estimators", "max_depth", "learning_rate", "algorithm"},
-    "neural_network": {
-        "neurons",
-        "layers",
-        "growth",
-        "dropout",
-        "learning_rate",
-        "batch_size",
-        "epochs",
-        "history_fraction",
-    },
-}
-
 Section = TypeVar("Section")
 
 
@@ -86,7 +76,7 @@ class ModelConfig:
     cv_folds: int
     trials: int
     search_jobs: int
-    params: dict[str, Any]
+    estimator: dict[str, Any]
     search_space: dict[str, dict[str, Any]]
 
 
@@ -147,6 +137,18 @@ def _build(cls: type[Section], data: Any, context: str) -> Section:
     return cls(**values)
 
 
+def _compose(path: Path, overrides: Sequence[str]) -> Any:
+    """Let Hydra read the file, its ``defaults`` and the overrides."""
+    if not path.is_file() or path.suffix != ".yaml":
+        raise ConfigError(f"Config file {path} is missing or is not a .yaml file")
+    try:
+        with initialize_config_dir(config_dir=str(path.parent), version_base="1.3"):
+            config = compose(config_name=path.stem, overrides=list(overrides))
+        return OmegaConf.to_container(config, resolve=True)
+    except (HydraException, OmegaConfBaseException, YAMLError, OSError) as error:
+        raise ConfigError(f"Cannot read config {path}: {one_line(error)}") from error
+
+
 @dataclass(frozen=True)
 class ProjectConfig:
     """The whole configuration file."""
@@ -161,11 +163,12 @@ class ProjectConfig:
     figures: FiguresConfig
 
     @classmethod
-    def load(cls, path: Path) -> "ProjectConfig":
+    def load(cls, path: Path, overrides: Sequence[str] = ()) -> "ProjectConfig":
         """Read and validate a configuration file.
 
         Args:
             path: The YAML file. Relative paths in it are resolved against its folder.
+            overrides: Changes in Hydra's notation, such as ``split.seed=7``.
 
         Returns:
             The validated configuration.
@@ -173,15 +176,12 @@ class ProjectConfig:
         Raises:
             ConfigError: If the file is missing or any key or value is invalid.
         """
-        try:
-            data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as error:
-            raise ConfigError(f"Cannot read config file {path}: {error}") from error
+        data = _compose(Path(path).resolve(), overrides)
         _check_keys(data, {field.name for field in fields(cls)}, "config")
         try:
             config = cls._parse(data, Path(path).resolve().parent)
             config.validate()
-        except (TypeError, ValueError, KeyError) as error:
+        except (AttributeError, TypeError, ValueError, KeyError) as error:
             raise ConfigError(f"Invalid value in {path}: {error}") from error
         return config
 
@@ -206,7 +206,6 @@ class ProjectConfig:
             ),
             calcisols_url=calcisols,
         )
-        _check_keys(data["models"], set(data["models"]) & set(MODEL_PARAMS), "models")
         optimization = data["optimization"]
         _check_keys(optimization, {"method", "weights"}, "optimization")
         return cls(
@@ -227,22 +226,6 @@ class ProjectConfig:
             ensemble=_build(EnsembleConfig, data["ensemble"], "ensemble"),
             figures=_build(FiguresConfig, data["figures"], "figures"),
         )
-
-    def with_overrides(
-        self, method: str | None = None, ensemble: bool | None = None
-    ) -> "ProjectConfig":
-        """Return a copy with command-line choices applied and validated."""
-        config = self
-        if method is not None:
-            config = replace(
-                config, optimization=replace(config.optimization, method=method)
-            )
-        if ensemble is not None:
-            config = replace(
-                config, ensemble=replace(config.ensemble, enabled=ensemble)
-            )
-        config.validate()
-        return config
 
     @property
     def enabled_models(self) -> list[str]:
@@ -312,12 +295,17 @@ class ProjectConfig:
         _require(model.trials >= 1, f"{context}.trials must be at least 1")
         _require(model.cv_folds >= 2, f"{context}.cv_folds must be at least 2")
         _require(model.search_jobs != 0, f"{context}.search_jobs cannot be 0")
-        _check_keys(model.params, MODEL_PARAMS[name], f"{context}.params")
+        _require(
+            re.fullmatch(r"\w+", name) is not None and name != "ensemble",
+            f"models: '{name}' cannot be a model name; use letters, digits and _, "
+            "but not 'ensemble'",
+        )
+        _require(
+            isinstance(model.estimator, dict) and "_target_" in model.estimator,
+            f"{context}.estimator needs a _target_, the class to create",
+        )
         for param, spec in model.search_space.items():
             where = f"{context}.search_space.{param}"
-            _require(
-                param in MODEL_PARAMS[name], f"{where} is not a parameter of {name}"
-            )
             kind = spec.get("type")
             if kind == "categorical":
                 _require(bool(spec.get("choices")), f"{where}.choices is empty")

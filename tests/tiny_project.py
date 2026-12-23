@@ -57,15 +57,16 @@ def build(root, config):
     for model in config["models"].values():
         model |= {"trials": 2, "cv_folds": 2, "search_jobs": 1}
     forest = config["models"]["random_forest"]
-    forest["params"] |= {"n_estimators": 10, "min_samples_leaf": 5}
+    forest["estimator"] |= {"n_estimators": 10, "min_samples_leaf": 5}
     forest["search_space"]["n_estimators"] = {"type": "int", "low": 5, "high": 10}
     forest["search_space"]["min_samples_leaf"] = {"type": "int", "low": 2, "high": 9}
     boost = config["models"]["adaboost"]
-    boost["params"] |= {"n_estimators": 10, "max_depth": 2}
+    boost["estimator"]["n_estimators"] = 10
+    boost["estimator"]["estimator"]["max_depth"] = 2
     boost["search_space"]["n_estimators"] = {"type": "int", "low": 5, "high": 10}
-    boost["search_space"]["max_depth"] = {"type": "int", "low": 1, "high": 3}
+    boost["search_space"]["estimator__max_depth"] = {"type": "int", "low": 1, "high": 3}
     network = config["models"]["neural_network"]
-    network["params"] |= {"neurons": 8, "layers": 1, "batch_size": 64, "epochs": 2}
+    network["estimator"] |= {"neurons": 8, "layers": 1, "batch_size": 64, "epochs": 2}
     network["search_space"] = {
         "dropout": {"type": "float", "low": 0.1, "high": 0.4},
     }

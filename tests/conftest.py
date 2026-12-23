@@ -5,6 +5,8 @@ import pytest
 import yaml
 
 from fluoride.config import ProjectConfig
+from fluoride.models.base import PipelineClassifier
+from fluoride.models.builder import build_model
 
 DEFAULT_CONFIG = Path(__file__).parents[1] / "config" / "default.yaml"
 
@@ -25,6 +27,42 @@ def load(tmp_path):
 
 
 FEATURES = ["a", "b", "c", "d", "e", "f", "g"]
+FOREST = {
+    "_target_": "sklearn.ensemble.RandomForestClassifier",
+    "n_estimators": 20,
+    "min_samples_leaf": 2,
+    "class_weight": "balanced",
+    "random_state": 42,
+}
+BOOST = {
+    "_target_": "sklearn.ensemble.AdaBoostClassifier",
+    "n_estimators": 20,
+    "learning_rate": 0.1,
+    "algorithm": "SAMME.R",
+    "random_state": 42,
+    "estimator": {
+        "_target_": "sklearn.tree.DecisionTreeClassifier",
+        "max_depth": 2,
+        "class_weight": "balanced",
+    },
+}
+NETWORK = {
+    "_target_": "fluoride.models.keras_classifier.KerasMlpClassifier",
+    "neurons": 16,
+    "layers": 1,
+    "growth": 1.0,
+    "dropout": 0.1,
+    "learning_rate": 0.01,
+    "batch_size": 64,
+    "epochs": 3,
+    "history_fraction": 0.1,
+    "seed": 42,
+}
+
+
+def make_model(name: str, spec: dict, **changes: object) -> PipelineClassifier:
+    """An untrained model of the toy data."""
+    return build_model(name, spec | changes, pca_components=7, seed=42)
 
 
 @pytest.fixture

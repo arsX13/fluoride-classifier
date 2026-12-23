@@ -1,6 +1,14 @@
 """Errors raised by the package. The command line shows them as one-line messages."""
 
 
+def one_line(error: Exception) -> str:
+    """The message of a library's error without line breaks and Hydra's hints."""
+    text = " ".join(str(error).split())
+    return text.replace(
+        ", set env var HYDRA_FULL_ERROR=1 to see chained exception.", ""
+    )
+
+
 class FluorideError(Exception):
     """Base class for every expected error."""
 

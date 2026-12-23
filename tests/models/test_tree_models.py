@@ -1,19 +1,17 @@
 import numpy as np
 import pytest
 
-from conftest import FEATURES
+from conftest import BOOST, DEFAULT_CONFIG, FEATURES, FOREST, make_model
+from fluoride.config import ProjectConfig
 from fluoride.evaluation.evaluator import ModelEvaluator
 from fluoride.exceptions import ConfigError, MissingArtifactError
 from fluoride.models.base import FluorideClassifier
-from fluoride.models.factory import ModelFactory
-
-RF = {"n_estimators": 20, "min_samples_leaf": 2, "criterion": "gini"}
-ADA = {"n_estimators": 20, "max_depth": 2, "learning_rate": 0.1, "algorithm": "SAMME.R"}
+from fluoride.models.builder import check_models
 
 
-@pytest.mark.parametrize("name, params", [("random_forest", RF), ("adaboost", ADA)])
-def test_fit_save_load(tmp_path, toy, name, params):
-    model = ModelFactory.create(name, params, 7, 42).fit(*toy, FEATURES)
+@pytest.mark.parametrize("name, spec", [("random_forest", FOREST), ("adaboost", BOOST)])
+def test_fit_save_load(tmp_path, toy, name, spec):
+    model = make_model(name, spec).fit(*toy, FEATURES)
     model.save(tmp_path / "m.joblib")
     loaded = FluorideClassifier.load(tmp_path / "m.joblib", FEATURES)
     probabilities = model.predict_proba(toy[0])
@@ -23,9 +21,7 @@ def test_fit_save_load(tmp_path, toy, name, params):
 
 
 def test_load_refuses_other_features(tmp_path, toy):
-    ModelFactory.create("random_forest", RF, 7, 42).fit(*toy, FEATURES).save(
-        tmp_path / "m.joblib"
-    )
+    make_model("random_forest", FOREST).fit(*toy, FEATURES).save(tmp_path / "m.joblib")
     with pytest.raises(MissingArtifactError, match="train"):
         FluorideClassifier.load(tmp_path / "m.joblib", ["PH", "EC"])
 
@@ -39,17 +35,47 @@ def test_load_missing_or_damaged(tmp_path, content):
         FluorideClassifier.load(path, FEATURES)
 
 
-def test_adaboost_depth_is_a_tree_parameter():
-    model = ModelFactory.create("adaboost", ADA, 7, 42)
-    assert model.param_path("max_depth") == "model__estimator__max_depth"
-    assert model.param_path("learning_rate") == "model__learning_rate"
-    assert model.with_params({"max_depth": 5}).params["max_depth"] == 5
-    assert model.params["max_depth"] == 2
+def test_params_reach_nested_objects():
+    model = make_model("adaboost", BOOST)
+    changed = model.with_params({"estimator__max_depth": 5})
+    assert changed.params["estimator__max_depth"] == 5
+    assert model.params["estimator__max_depth"] == 2
+    assert "estimator" not in model.params  # only plain values
 
 
-def test_unknown_model():
-    with pytest.raises(ConfigError, match="svm"):
-        ModelFactory.create("svm", {}, 7, 42)
+def test_any_scikit_learn_classifier_works(toy):
+    spec = {"_target_": "sklearn.linear_model.LogisticRegression", "C": 10.0}
+    model = make_model("logistic", spec).fit(*toy, FEATURES)
+    assert model.name == "logistic" and model.params["C"] == 10.0
+    assert (model.predict(toy[0]) == toy[1]).mean() > 0.85
+
+
+@pytest.mark.parametrize(
+    "spec, word",
+    [
+        (FOREST | {"_target_": "sklearn.ensemble.RandomFores"}, "RandomFores"),
+        (FOREST | {"n_estimator": 5}, "n_estimator"),
+        ({"_target_": "sklearn.linear_model.LinearRegression"}, "predict_proba"),
+        ({"_target_": "builtins.dict"}, "scikit-learn"),
+    ],
+)
+def test_bad_estimator_names_the_problem(spec, word):
+    with pytest.raises(ConfigError, match=word) as error:
+        make_model("mine", spec)
+    assert "models.mine" in str(error.value) and "\n" not in str(error.value)
+
+
+def test_check_models_finds_unknown_search_parameters():
+    cfg = ProjectConfig.load(
+        DEFAULT_CONFIG,
+        ["+models.adaboost.search_space.max_depth={type: int, low: 1, high: 3}"],
+    )
+    with pytest.raises(ConfigError, match="adaboost.search_space.max_depth"):
+        check_models(cfg)
+
+
+def test_default_models_are_valid():
+    check_models(ProjectConfig.load(DEFAULT_CONFIG))
 
 
 class Stub:

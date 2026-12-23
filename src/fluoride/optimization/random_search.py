@@ -66,4 +66,4 @@ class RandomSearchOptimizer(SearchOptimizer):
         trials = pd.DataFrame(rows)
         save_trials(trials, trials_path)
         best = candidates[int(trials["score"].idxmax())]
-        return OptimizationResult({**model.params, **best}, trials)
+        return OptimizationResult(best, trials)

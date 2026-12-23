@@ -80,4 +80,4 @@ class OptunaOptimizer(SearchOptimizer):
         study.optimize(objective, n_trials=self.n_trials)
         trials = pd.DataFrame(rows)
         best = candidates[int(trials["score"].idxmax())]
-        return OptimizationResult({**model.params, **best}, trials)
+        return OptimizationResult(best, trials)

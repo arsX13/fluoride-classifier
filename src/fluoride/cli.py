@@ -11,7 +11,6 @@ from pathlib import Path
 from fluoride.artifacts import ArtifactStore
 from fluoride.config import (
     FIGURE_GROUPS,
-    MODEL_PARAMS,
     OPTIMIZATION_METHODS,
     ProjectConfig,
 )
@@ -29,17 +28,28 @@ COMMANDS = {
 }
 
 
+OVERRIDES_HELP = (
+    "Any setting of the config file can be changed for one run by adding "
+    "section.key=value, for example: split.seed=7"
+)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fluoride", description="High fluoride in Indian groundwater."
     )
     commands = parser.add_subparsers(dest="command", required=True)
     for name, description in COMMANDS.items():
-        command = commands.add_parser(name, help=description, description=description)
+        command = commands.add_parser(
+            name,
+            help=description,
+            description=description,
+            epilog=OVERRIDES_HELP,
+        )
         command.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
         command.add_argument("-v", "--verbose", action="store_true")
         if name in ("train", "evaluate", "run"):
-            command.add_argument("--model", choices=sorted(MODEL_PARAMS))
+            command.add_argument("--model", help="work on this model only")
         if name in ("train", "evaluate", "plot", "run"):
             command.add_argument(
                 "--ensemble", action=argparse.BooleanOptionalAction, default=None
@@ -51,14 +61,27 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run(args: argparse.Namespace) -> None:
+def _parse(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str]]:
+    """Split the command line into arguments and configuration overrides."""
+    parser = _parser()
+    args, rest = parser.parse_known_args(argv)
+    unknown = [item for item in rest if item.startswith("-") or "=" not in item]
+    if unknown:
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
+    if getattr(args, "optimize", None) is not None:
+        rest.append(f"optimization.method={args.optimize}")
+    if getattr(args, "ensemble", None) is not None:
+        rest.append(f"ensemble.enabled={str(args.ensemble).lower()}")
+    return args, rest
+
+
+def _run(args: argparse.Namespace, overrides: list[str]) -> None:
     # Imported here so that --help answers without loading the heavy libraries.
     from fluoride import pipeline
+    from fluoride.models.builder import check_models
 
-    config = ProjectConfig.load(args.config).with_overrides(
-        method=getattr(args, "optimize", None),
-        ensemble=getattr(args, "ensemble", None),
-    )
+    config = ProjectConfig.load(args.config, overrides)
+    check_models(config)
     store = ArtifactStore(config.paths.artifacts)
     only = getattr(args, "model", None)
     stages = {
@@ -82,7 +105,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         0 on success, 1 after printing an expected error as a single line.
     """
-    args = _parser().parse_args(argv)
+    args, overrides = _parse(argv)
     os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.WARNING,
@@ -94,7 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.verbose:
         logging.getLogger("fluoride").setLevel(logging.INFO)
     try:
-        _run(args)
+        _run(args, overrides)
     except FluorideError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

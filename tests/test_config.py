@@ -23,8 +23,9 @@ def test_default_loads():
         (lambda d: d["split"].update(pca_components=9), "pca_components"),
         (lambda d: d["features"].update(columns=[]), "columns"),
         (lambda d: d["models"]["adaboost"].update(trials=0), "trials"),
-        (lambda d: d["models"]["adaboost"]["params"].update(depth=1), "depth"),
-        (lambda d: d["models"].update(svm=d["models"]["adaboost"]), "svm"),
+        (lambda d: d["models"]["adaboost"]["estimator"].pop("_target_"), "_target_"),
+        (lambda d: d["models"].update(ensemble=d["models"]["adaboost"]), "ensemble"),
+        (lambda d: d["models"].update({"a/b": d["models"]["adaboost"]}), "a/b"),
         (lambda d: d["cleaning"].pop("ph_max"), "ph_max"),
         (lambda d: d["ensemble"].update(method="bagging"), "bagging"),
         (lambda d: d["figures"].update(groups=["pies"]), "pies"),
@@ -54,14 +55,38 @@ def test_missing_config_file(tmp_path):
         ProjectConfig.load(tmp_path / "nope.yaml")
 
 
-def test_overrides(load, cfg_dict):
-    cfg = load(cfg_dict).with_overrides(method="random", ensemble=False)
+def test_overrides():
+    cfg = ProjectConfig.load(
+        DEFAULT_CONFIG,
+        ["optimization.method=random", "ensemble.enabled=false", "split.seed=7"],
+    )
     assert (cfg.optimization.method, cfg.ensemble.enabled) == ("random", False)
+    # Settings that refer to the seed follow it.
+    assert cfg.models["random_forest"].estimator["random_state"] == 7
+    assert cfg.models["neural_network"].estimator["seed"] == 7
 
 
-def test_override_is_validated(load, cfg_dict):
-    with pytest.raises(ConfigError, match="grid"):
-        load(cfg_dict).with_overrides(method="grid")
+@pytest.mark.parametrize(
+    "override, word",
+    [
+        ("optimization.method=grid", "grid"),
+        ("split.sed=1", "sed"),
+        ("+split.sed=1", "sed"),
+        ("split.seed=[1", r"\[1"),
+    ],
+)
+def test_bad_override_names_the_problem(override, word):
+    with pytest.raises(ConfigError, match=word) as error:
+        ProjectConfig.load(DEFAULT_CONFIG, [override])
+    assert "\n" not in str(error.value)
+
+
+def test_config_can_extend_another(tmp_path):
+    (tmp_path / "base.yaml").write_text(DEFAULT_CONFIG.read_text(encoding="utf-8"))
+    path = tmp_path / "quick.yaml"
+    path.write_text("defaults: [base, _self_]\noptimization: {method: none}\n")
+    cfg = ProjectConfig.load(path)
+    assert cfg.optimization.method == "none" and cfg.split.seed == 42
 
 
 def test_require_names_the_command(tmp_path):

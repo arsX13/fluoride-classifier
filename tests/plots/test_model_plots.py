@@ -5,11 +5,10 @@ import pandas as pd
 import pytest
 from shapely.geometry import box
 
-from conftest import FEATURES
+from conftest import FEATURES, FOREST, NETWORK, make_model
 from fluoride.artifacts import ArtifactStore
 from fluoride.data.splitting import DataSplit
 from fluoride.evaluation.evaluator import EvaluationResult
-from fluoride.models.factory import ModelFactory
 from fluoride.optimization.objective import CompositeScore
 from fluoride.plots.comparison import ComparisonPlotter
 from fluoride.plots.model_results import ModelResultPlotter
@@ -86,35 +85,15 @@ class Boundaries:
 
 
 @pytest.mark.parametrize(
-    "name, params, history",
-    [
-        (
-            "random_forest",
-            {"n_estimators": 10, "min_samples_leaf": 2, "criterion": "gini"},
-            False,
-        ),
-        (
-            "neural_network",
-            {
-                "neurons": 8,
-                "layers": 1,
-                "growth": 1.0,
-                "dropout": 0.1,
-                "learning_rate": 0.01,
-                "batch_size": 128,
-                "epochs": 2,
-                "history_fraction": 0.1,
-            },
-            True,
-        ),
-    ],
+    "name, spec, history",
+    [("random_forest", FOREST, False), ("neural_network", NETWORK, True)],
 )
-def test_model_figures(store, toy, name, params, history):
+def test_model_figures(store, toy, name, spec, history):
     X, y = toy
     split = DataSplit(
         X[:300], X[300:], y[:300], y[300:], pd.RangeIndex(100), tuple(FEATURES)
     )
-    model = ModelFactory.create(name, params, 7, 42).fit(X[:300], y[:300], FEATURES)
+    model = make_model(name, spec).fit(X[:300], y[:300], FEATURES)
     states = pd.DataFrame(
         {"accuracy": [0.9], "recall": [np.nan], "samples": [3]}, index=["A"]
     )

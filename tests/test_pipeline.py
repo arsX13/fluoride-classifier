@@ -155,3 +155,38 @@ def test_training_removes_the_old_comparison(tiny_config):
     store.comparison.write_text("old")
     train(tiny_config)
     assert not store.comparison.exists()
+
+
+def test_overrides_on_the_command_line(tiny_config, capsys):
+    config = ["--config", str(tiny_config)]
+    assert main(["clean", "cleaning.ph_max=5", *config]) == 0
+    clean = pd.read_parquet(artifacts(tiny_config) / "data/clean.parquet")
+    assert clean["PH"].max() <= 5
+    # A flag wins over the file; overrides may stand before or after the flags.
+    assert main(["train", *config, "--optimize", "none", "split.sed=1"]) == 1
+    assert "sed" in capsys.readouterr().err
+
+
+def test_unknown_flag_is_refused(capsys):
+    with pytest.raises(SystemExit):
+        main(["clean", "--confg", "x"])
+    assert "--confg" in capsys.readouterr().err
+
+
+def test_bad_model_stops_every_command_early(tiny_config, capsys):
+    bad = "models.adaboost.estimator._target_=sklearn.ensemble.AdaBoost"
+    assert main(["clean", bad, "--config", str(tiny_config)]) == 1
+    assert "models.adaboost" in capsys.readouterr().err
+    assert not (artifacts(tiny_config) / "data").exists()
+
+
+def test_model_of_another_class_is_refused(tiny_config, capsys):
+    prepare(tiny_config)
+    train(tiny_config, "--model", "random_forest")
+    other = (
+        "models.random_forest.estimator._target_=sklearn.ensemble.ExtraTreesClassifier"
+    )
+    only = ["--model", "random_forest", "--config", str(tiny_config)]
+    assert main(["evaluate", *only]) == 0
+    assert main(["evaluate", other, *only]) == 1
+    assert "fluoride train" in capsys.readouterr().err

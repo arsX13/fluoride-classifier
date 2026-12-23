@@ -3,21 +3,9 @@ import pytest
 from sklearn.base import clone
 from sklearn.metrics import balanced_accuracy_score
 
-from conftest import FEATURES
+from conftest import FEATURES, NETWORK, make_model
 from fluoride.models.base import FluorideClassifier
-from fluoride.models.factory import ModelFactory
 from fluoride.models.keras_classifier import KerasMlpClassifier
-
-SMALL = {
-    "neurons": 16,
-    "layers": 1,
-    "growth": 1.0,
-    "dropout": 0.1,
-    "learning_rate": 0.01,
-    "batch_size": 64,
-    "epochs": 3,
-    "history_fraction": 0.1,
-}
 
 
 def test_layer_sizes():
@@ -41,7 +29,7 @@ def test_learns_and_reports_history(toy):
 
 
 def test_clone_and_save(tmp_path, toy):
-    model = ModelFactory.create("neural_network", SMALL, 7, 42).fit(*toy, FEATURES)
+    model = make_model("neural_network", NETWORK).fit(*toy, FEATURES)
     clone(model.pipeline)
     assert len(model.history["loss"]) == 3
     model.save(tmp_path / "n.joblib")
@@ -53,9 +41,13 @@ def test_clone_and_save(tmp_path, toy):
 
 def test_same_seed_same_model(toy):
     probabilities = [
-        ModelFactory.create("neural_network", SMALL, 7, 42)
-        .fit(*toy, FEATURES)
-        .predict_proba(toy[0])
+        make_model("neural_network", NETWORK).fit(*toy, FEATURES).predict_proba(toy[0])
         for _ in range(2)
     ]
     assert probabilities[0] == pytest.approx(probabilities[1], abs=1e-6)
+
+
+def test_without_history_trains_on_every_row():
+    model = make_model("neural_network", NETWORK)
+    assert model.without_history().params["history_fraction"] == 0.0
+    assert model.params["history_fraction"] == 0.1

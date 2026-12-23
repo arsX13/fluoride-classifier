@@ -23,8 +23,8 @@ from fluoride.geo.download import Downloader
 from fluoride.geo.rainfall import RainfallMaps
 from fluoride.geo.raster import RasterMap
 from fluoride.models.base import FluorideClassifier, PipelineClassifier
+from fluoride.models.builder import build_model
 from fluoride.models.ensemble import create_ensemble
-from fluoride.models.factory import ModelFactory
 from fluoride.optimization.base import create_optimizer
 from fluoride.optimization.objective import CompositeScore
 from fluoride.optimization.search_space import SearchSpace
@@ -87,7 +87,7 @@ class ModelStage(Stage, ABC):
         ).split(features)
 
     def _fingerprint(self, name: str, split: DataSplit) -> str:
-        """Identifies the training rows and, for the ensemble, its settings."""
+        """Identifies the training rows and the model class or ensemble settings."""
         digest = hashlib.sha256(split.X_train.tobytes() + split.y_train.tobytes())
         if name == ENSEMBLE:
             ensemble = self.config.ensemble
@@ -98,6 +98,8 @@ class ModelStage(Stage, ABC):
             else:
                 settings.append([ensemble.weights[member] for member in members])
             digest.update(json.dumps(settings).encode())
+        else:
+            digest.update(self.config.models[name].estimator["_target_"].encode())
         return digest.hexdigest()
 
     def _load(self, name: str, split: DataSplit) -> FluorideClassifier:
@@ -192,8 +194,8 @@ class TrainStage(ModelStage):
         seed = self.config.split.seed
         self.store.trials(name).unlink(missing_ok=True)
         self.store.result(name).unlink(missing_ok=True)
-        model = ModelFactory.create(
-            name, settings.params, self.config.split.pca_components, seed
+        model = build_model(
+            name, settings.estimator, self.config.split.pca_components, seed
         )
         optimizer = create_optimizer(method, self.score, settings, seed)
         result = optimizer.optimize(
@@ -203,7 +205,7 @@ class TrainStage(ModelStage):
             split.y_train,
             self.store.trials(name),
         )
-        logger.info("%s parameters (%s): %s", name, method, result.best_params)
+        logger.info("%s parameters: %s", name, result.best_params or "as configured")
         final = model.with_params(result.best_params)
         final.fit(split.X_train, split.y_train, split.feature_names)
         final.fingerprint = self._fingerprint(name, split)

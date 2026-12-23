@@ -8,7 +8,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.base import clone
 from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import Pipeline
 
@@ -24,7 +23,7 @@ SCORING = {"recall": "recall", "accuracy": "accuracy", "auc": "roc_auc"}
 
 @dataclass(frozen=True)
 class OptimizationResult:
-    """The chosen parameters and every trial that was scored."""
+    """The best values of the searched parameters and every scored trial."""
 
     best_params: dict[str, Any]
     trials: pd.DataFrame
@@ -56,8 +55,8 @@ class FixedParameters(Optimizer):
         y: np.ndarray,
         trials_path: Path,
     ) -> OptimizationResult:
-        """Return the configured parameters and no trials."""
-        return OptimizationResult(dict(model.params), pd.DataFrame())
+        """Change nothing and score no trials."""
+        return OptimizationResult({}, pd.DataFrame())
 
 
 class SearchOptimizer(Optimizer, ABC):
@@ -83,9 +82,7 @@ class SearchOptimizer(Optimizer, ABC):
     @staticmethod
     def _pipeline(model: PipelineClassifier) -> Pipeline:
         """An untrained copy; the network records no history while searching."""
-        if "history_fraction" in model.params:
-            model = model.with_params({"history_fraction": 0.0})
-        return clone(model.pipeline)
+        return model.without_history().pipeline
 
 
 def save_trials(trials: pd.DataFrame, path: Path) -> None:

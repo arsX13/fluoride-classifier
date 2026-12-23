@@ -7,7 +7,7 @@ from conftest import DEFAULT_CONFIG
 from fluoride.config import ProjectConfig
 from fluoride.data.splitting import DatasetSplitter
 from fluoride.evaluation.evaluator import ModelEvaluator
-from fluoride.models.factory import ModelFactory
+from fluoride.models.builder import build_model
 
 
 @pytest.fixture(scope="module")
@@ -35,8 +35,8 @@ def legacy_split(cfg):
     [("random_forest", 0.795, 0.733), ("adaboost", 0.800, 0.726)],
 )
 def test_matches_report(cfg, legacy_split, name, accuracy, recall):
-    model = ModelFactory.create(
-        name, cfg.models[name].params, cfg.split.pca_components, cfg.split.seed
+    model = build_model(
+        name, cfg.models[name].estimator, cfg.split.pca_components, cfg.split.seed
     )
     split = legacy_split
     model.fit(split.X_train, split.y_train, split.feature_names)

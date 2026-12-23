@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from sklearn.metrics import roc_auc_score
 
-from conftest import FEATURES
+from conftest import BOOST, FEATURES, FOREST, make_model
 from fluoride.config import EnsembleConfig
 from fluoride.exceptions import ConfigError
 from fluoride.models.base import FluorideClassifier
@@ -11,7 +11,6 @@ from fluoride.models.ensemble import (
     StackingEnsemble,
     create_ensemble,
 )
-from fluoride.models.factory import ModelFactory
 
 
 class Stub:
@@ -30,23 +29,8 @@ def stubs():
 
 
 def tree_models(toy):
-    params = {
-        "random_forest": {
-            "n_estimators": 20,
-            "min_samples_leaf": 2,
-            "criterion": "gini",
-        },
-        "adaboost": {
-            "n_estimators": 20,
-            "max_depth": 2,
-            "learning_rate": 0.1,
-            "algorithm": "SAMME.R",
-        },
-    }
-    return [
-        ModelFactory.create(name, values, 7, 42).fit(*toy, FEATURES)
-        for name, values in params.items()
-    ]
+    specs = {"random_forest": FOREST, "adaboost": BOOST}
+    return [make_model(name, spec).fit(*toy, FEATURES) for name, spec in specs.items()]
 
 
 def test_soft_voting_is_weighted_mean(toy):

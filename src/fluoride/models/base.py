@@ -1,6 +1,7 @@
 """The interface every classifier shares."""
 
 import logging
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import Any, Self
 
 import joblib
 import numpy as np
-from sklearn.base import BaseEstimator
+from sklearn.base import BaseEstimator, clone
 from sklearn.decomposition import PCA
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -67,38 +68,58 @@ class FluorideClassifier(ABC):
 
 
 class PipelineClassifier(FluorideClassifier):
-    """A classifier made of scaling, PCA and one estimator."""
+    """A classifier made of scaling, PCA and any scikit-learn estimator."""
 
     def __init__(
-        self, params: Mapping[str, Any], pca_components: int, seed: int
+        self, name: str, estimator: BaseEstimator, pca_components: int, seed: int
     ) -> None:
-        self.params = dict(params)
+        self.name = name
         self.pca_components = pca_components
         self.seed = seed
         self.pipeline = Pipeline(
             [
                 ("scale", StandardScaler()),
                 ("pca", PCA(n_components=pca_components)),
-                ("model", self.build_estimator()),
+                ("model", estimator),
             ]
         )
 
-    @abstractmethod
-    def build_estimator(self) -> BaseEstimator:
-        """Create the untrained estimator from ``params``."""
+    @property
+    def params(self) -> dict[str, Any]:
+        """The estimator's settings; those of nested objects as ``outer__inner``."""
+        return {
+            name: value
+            for name, value in self.pipeline["model"].get_params(deep=True).items()
+            if not isinstance(value, BaseEstimator)
+        }
 
-    def param_path(self, param: str) -> str:
-        """Name of a parameter inside the pipeline."""
+    @property
+    def history(self) -> dict[str, list[float]] | None:
+        """Loss and accuracy of every epoch, if the estimator records them."""
+        return getattr(self.pipeline["model"], "history_", None)
+
+    @staticmethod
+    def param_path(param: str) -> str:
+        """Name of an estimator parameter inside the pipeline."""
         return f"model__{param}"
 
-    def with_params(self, params: Mapping[str, Any]) -> Self:
+    def with_params(self, params: Mapping[str, Any]) -> "PipelineClassifier":
         """An untrained copy with some parameters changed."""
-        return type(self)({**self.params, **params}, self.pca_components, self.seed)
+        estimator = clone(self.pipeline["model"]).set_params(**params)
+        return PipelineClassifier(self.name, estimator, self.pca_components, self.seed)
+
+    def without_history(self) -> "PipelineClassifier":
+        """An untrained copy that keeps no training rows back for a history."""
+        keeps_rows = "history_fraction" in self.params
+        return self.with_params({"history_fraction": 0.0} if keeps_rows else {})
 
     def fit(self, X: np.ndarray, y: np.ndarray, feature_names: Sequence[str]) -> Self:
         """Fit scaling, PCA and the estimator on the training rows."""
         logger.info("Fitting %s on %d rows", self.name, len(y))
-        self.pipeline.fit(X, y)
+        with warnings.catch_warnings():
+            # AdaBoost as used in the report
+            warnings.filterwarnings("ignore", "The SAMME.R algorithm", FutureWarning)
+            self.pipeline.fit(X, y)
         self.feature_names = tuple(feature_names)
         return self
 
