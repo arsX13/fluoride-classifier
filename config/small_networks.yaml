@@ -1,0 +1,26 @@
+# A short search over small neural networks only. Results go to their own folder, so
+# the models in ../artifacts stay as they are:
+#   fluoride train --config config/small_networks.yaml
+defaults: [default, _self_]
+
+paths:
+  artifacts: "../artifacts/experiments/small_networks"
+
+models:
+  random_forest: {enabled: false}
+  adaboost: {enabled: false}
+  neural_network:
+    trials: 5
+    search_jobs: 3
+    # Five trials are too few for seven parameters, so only size and learning rate vary.
+    # With growth 1, the layers have neurons, 2 x neurons, ... units.
+    search_space:
+      neurons: {choices: [8, 16, 32]}
+      layers: {low: 1, high: 2}
+      learning_rate: {low: 0.0003, high: 0.003}
+      growth: {choices: [1.0]}
+      dropout: {type: categorical, choices: [0.1]}
+      batch_size: {choices: [512]}
+      epochs: {type: categorical, choices: [150]}
+
+ensemble: {enabled: false}
