@@ -6,6 +6,39 @@ bicarbonate, calcium, last year's precipitation and the probability of
 Calcisols soil. It trains a Random Forest, AdaBoost and a neural network, and
 can combine them into an ensemble.
 
+By Arseni Riabkov.
+
+![Wells with high fluoride in India, above the WHO guideline and above the Indian standard](docs/images/high_fluoride_map.png)
+
+## Results
+
+Trained on 75,815 samples from 2001 to 2018 and tested on another 32,493. Only 8% of
+all samples are above the limit, so the models are tuned to miss as few of them as
+possible (recall), at the cost of false alarms (precision).
+
+| Model | Recall | Precision | Accuracy | AUC |
+|---|---|---|---|---|
+| Random Forest | 0.738 | 0.242 | 0.796 | 0.844 |
+| AdaBoost | 0.735 | 0.241 | 0.796 | 0.843 |
+| Neural network | 0.746 | 0.249 | 0.801 | 0.856 |
+| Ensemble | 0.748 | 0.249 | 0.802 | 0.854 |
+
+![Recall, accuracy, AUC and combined score of each model](docs/images/model_comparison.png)
+
+The ensemble finds about three of every four high-fluoride samples, and about one in
+four of its warnings is right. That makes it useful for choosing which wells to test
+first, not for declaring water safe. Most wells in the test set also have samples in
+the training set, so expect lower scores for new wells; see
+[Known limitations](#known-limitations).
+
+These are the settings of the original report, without a parameter search. An
+[improved network](#a-better-neural-network) reaches a recall of 0.780.
+
+**Data:** groundwater samples of India's Central Ground Water Board, precipitation from
+[WorldClim](https://www.worldclim.org) and soil maps from
+[SoilGrids](https://soilgrids.org) (ISRIC). The groundwater workbooks are not part of
+this repository, and the program needs them to run.
+
 ## Setup
 
 Python 3.11. From this folder:
