@@ -102,7 +102,10 @@ class ModelStage(Stage, ABC):
                 settings.append([ensemble.weights[member] for member in members])
             digest.update(json.dumps(settings).encode())
         else:
-            digest.update(self.config.models[name].estimator["_target_"].encode())
+            model = self.config.models[name]
+            digest.update(model.estimator["_target_"].encode())
+            if model.scaling != "standard":  # keeps older saved models valid
+                digest.update(model.scaling.encode())
         return digest.hexdigest()
 
     def _load(self, name: str, split: DataSplit) -> FluorideClassifier:
@@ -217,7 +220,11 @@ class TrainStage(ModelStage):
         self.store.trials(name).unlink(missing_ok=True)
         self.store.result(name).unlink(missing_ok=True)
         model = build_model(
-            name, settings.estimator, self.config.split.pca_components, seed
+            name,
+            settings.estimator,
+            self.config.split.pca_components,
+            seed,
+            settings.scaling,
         )
         optimizer = create_optimizer(method, self.score, settings, seed)
         result = optimizer.optimize(
@@ -232,7 +239,7 @@ class TrainStage(ModelStage):
         final.fit(split.X_train, split.y_train, split.feature_names)
         final.fingerprint = self._fingerprint(name, split)
         final.save(self.store.model(name))
-        self.recorder.params(name, final.params)
+        self.recorder.params(name, final.params | {"scaling": final.scaling})
         self.recorder.trials(name, result.trials)
         self.recorder.history(name, final.history or {})
         self.recorder.files(name, [self.store.trials(name)], "trials")

@@ -190,3 +190,13 @@ def test_model_of_another_class_is_refused(tiny_config, capsys):
     assert main(["evaluate", *only]) == 0
     assert main(["evaluate", other, *only]) == 1
     assert "fluoride train" in capsys.readouterr().err
+
+
+def test_model_with_another_scaling_is_refused(tiny_config, capsys):
+    prepare(tiny_config)
+    train(tiny_config, "--model", "random_forest")
+    other = "models.random_forest.scaling=quantile"
+    only = ["--model", "random_forest", "--config", str(tiny_config)]
+    assert main(["evaluate", *only]) == 0
+    assert main(["evaluate", other, *only]) == 1
+    assert "fluoride train" in capsys.readouterr().err

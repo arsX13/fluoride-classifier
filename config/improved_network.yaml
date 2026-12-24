@@ -1,0 +1,22 @@
+# The default models, with quantile-scaled inputs and faster training for the neural
+# network, and a search over one to three layers:
+#   fluoride train --config config/improved_network.yaml
+# Give "evaluate" and "plot" the same --config. The models replace the ones in
+# ../artifacts.
+defaults: [default, _self_]
+
+models:
+  neural_network:
+    search_jobs: 3
+    scaling: quantile
+    estimator:
+      learning_rate: 0.002
+      learning_rate_schedule: cosine
+      epochs: 100
+    search_space:
+      layers: {low: 1, high: 3}
+      growth: {choices: [0.25]}
+      dropout: {low: 0.05}
+      learning_rate: {low: 0.0005, high: 0.005}
+      batch_size: {choices: [512, 1024]}
+      epochs: {low: 60, high: 150}

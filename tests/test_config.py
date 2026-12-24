@@ -26,6 +26,7 @@ def test_default_loads():
         (lambda d: d["models"]["adaboost"]["estimator"].pop("_target_"), "_target_"),
         (lambda d: d["models"].update(ensemble=d["models"]["adaboost"]), "ensemble"),
         (lambda d: d["models"].update({"a/b": d["models"]["adaboost"]}), "a/b"),
+        (lambda d: d["models"]["adaboost"].update(scaling="log"), "adaboost.scaling"),
         (lambda d: d["cleaning"].pop("ph_max"), "ph_max"),
         (lambda d: d["ensemble"].update(method="bagging"), "bagging"),
         (lambda d: d["tracking"].update(experiment=""), "experiment"),
@@ -49,6 +50,14 @@ def test_bad_config_names_the_problem(load, cfg_dict, mutate, word):
     mutate(cfg_dict)
     with pytest.raises(ConfigError, match=word):
         load(cfg_dict)
+
+
+def test_scaling_is_standard_unless_set(load, cfg_dict):
+    cfg_dict["models"]["adaboost"].pop("scaling", None)
+    cfg_dict["models"]["neural_network"]["scaling"] = "quantile"
+    models = load(cfg_dict).models
+    assert models["adaboost"].scaling == "standard"
+    assert models["neural_network"].scaling == "quantile"
 
 
 def test_missing_config_file(tmp_path):

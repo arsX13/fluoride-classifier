@@ -12,7 +12,7 @@ import numpy as np
 from sklearn.base import BaseEstimator, clone
 from sklearn.decomposition import PCA
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import QuantileTransformer, StandardScaler
 
 from fluoride.exceptions import MissingArtifactError
 
@@ -68,17 +68,34 @@ class FluorideClassifier(ABC):
 
 
 class PipelineClassifier(FluorideClassifier):
-    """A classifier made of scaling, PCA and any scikit-learn estimator."""
+    """A classifier made of scaling, PCA and any scikit-learn estimator.
+
+    ``standard`` scaling centres each input. ``quantile`` scaling also gives it a
+    bell shape, which evens out skewed measurements.
+    """
+
+    scaling: str = "standard"  # also for models saved before this was a setting
 
     def __init__(
-        self, name: str, estimator: BaseEstimator, pca_components: int, seed: int
+        self,
+        name: str,
+        estimator: BaseEstimator,
+        pca_components: int,
+        seed: int,
+        scaling: str = "standard",
     ) -> None:
         self.name = name
         self.pca_components = pca_components
         self.seed = seed
+        self.scaling = scaling
+        scaler = (
+            QuantileTransformer(output_distribution="normal", random_state=seed)
+            if scaling == "quantile"
+            else StandardScaler()
+        )
         self.pipeline = Pipeline(
             [
-                ("scale", StandardScaler()),
+                ("scale", scaler),
                 ("pca", PCA(n_components=pca_components)),
                 ("model", estimator),
             ]
@@ -106,7 +123,9 @@ class PipelineClassifier(FluorideClassifier):
     def with_params(self, params: Mapping[str, Any]) -> "PipelineClassifier":
         """An untrained copy with some parameters changed."""
         estimator = clone(self.pipeline["model"]).set_params(**params)
-        return PipelineClassifier(self.name, estimator, self.pca_components, self.seed)
+        return PipelineClassifier(
+            self.name, estimator, self.pca_components, self.seed, self.scaling
+        )
 
     def without_history(self) -> "PipelineClassifier":
         """An untrained copy that keeps no training rows back for a history."""

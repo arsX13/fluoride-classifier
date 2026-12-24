@@ -36,7 +36,9 @@ features:
 split: {test_size: 0.3, seed: 42, pca_components: 7}
 
 # For each model: enabled, cross-validation folds, search trials, parallel jobs,
-# the estimator and the ranges that are searched.
+# input scaling, the estimator and the ranges that are searched.
+#   scaling: standard | quantile. Quantile evens out skewed measurements; it helps
+#     the neural network most and the tree models a little.
 #   estimator: _target_ is the class to create; the rest are its arguments. Any
 #     scikit-learn classifier with predict_proba works. Its values are used as they
 #     are with method "none"; a search replaces the searched ones.
@@ -48,6 +50,7 @@ models:
     cv_folds: 5
     trials: 30
     search_jobs: 4
+    scaling: standard
     estimator:
       _target_: sklearn.ensemble.RandomForestClassifier
       n_estimators: 128
@@ -65,6 +68,7 @@ models:
     cv_folds: 5
     trials: 30
     search_jobs: 5
+    scaling: standard
     estimator:
       _target_: sklearn.ensemble.AdaBoostClassifier
       n_estimators: 512
@@ -84,6 +88,7 @@ models:
     cv_folds: 3
     trials: 20
     search_jobs: 1
+    scaling: standard
     estimator:
       _target_: fluoride.models.keras_classifier.KerasMlpClassifier
       neurons: 128
@@ -91,6 +96,7 @@ models:
       growth: 0.25
       dropout: 0.1
       learning_rate: 0.0001
+      learning_rate_schedule: constant   # constant | cosine (falls to 0; for higher rates)
       batch_size: 512
       epochs: 300
       history_fraction: 0.1   # training rows held out to draw the training curve

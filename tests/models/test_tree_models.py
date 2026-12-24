@@ -6,7 +6,7 @@ from fluoride.config import ProjectConfig
 from fluoride.evaluation.evaluator import ModelEvaluator
 from fluoride.exceptions import ConfigError, MissingArtifactError
 from fluoride.models.base import FluorideClassifier
-from fluoride.models.builder import check_models
+from fluoride.models.builder import build_model, check_models
 
 
 @pytest.mark.parametrize("name, spec", [("random_forest", FOREST), ("adaboost", BOOST)])
@@ -65,6 +65,16 @@ def test_bad_estimator_names_the_problem(spec, word):
     assert "models.mine" in str(error.value) and "\n" not in str(error.value)
 
 
+def test_quantile_scaling_ignores_the_shape_of_the_values(toy):
+    X, y = toy
+    spec = {"_target_": "sklearn.linear_model.LogisticRegression"}
+    model = build_model("m", spec, pca_components=7, seed=42, scaling="quantile")
+    model = model.with_params({"C": 10.0})  # copies keep the scaling
+    normal = model.fit(X, y, FEATURES).predict_proba(X)
+    skewed = model.with_params({}).fit(np.exp(X), y, FEATURES).predict_proba(np.exp(X))
+    assert skewed == pytest.approx(normal, abs=0.01)
+
+
 def test_check_models_finds_unknown_search_parameters():
     cfg = ProjectConfig.load(
         DEFAULT_CONFIG,
@@ -74,8 +84,9 @@ def test_check_models_finds_unknown_search_parameters():
         check_models(cfg)
 
 
-def test_default_models_are_valid():
-    check_models(ProjectConfig.load(DEFAULT_CONFIG))
+@pytest.mark.parametrize("path", sorted(DEFAULT_CONFIG.parent.glob("*.yaml")))
+def test_shipped_configs_are_valid(path):
+    check_models(ProjectConfig.load(path))
 
 
 class Stub:

@@ -4,6 +4,7 @@ from sklearn.base import clone
 from sklearn.metrics import balanced_accuracy_score
 
 from conftest import FEATURES, NETWORK, make_model
+from fluoride.exceptions import ConfigError
 from fluoride.models.base import FluorideClassifier
 from fluoride.models.keras_classifier import KerasMlpClassifier
 
@@ -51,3 +52,27 @@ def test_without_history_trains_on_every_row():
     model = make_model("neural_network", NETWORK)
     assert model.without_history().params["history_fraction"] == 0.0
     assert model.params["history_fraction"] == 0.1
+
+
+@pytest.mark.parametrize("schedule, last", [("constant", 0.01), ("cosine", 0.0)])
+def test_learning_rate_schedule(toy, schedule, last):
+    spec = NETWORK | {"learning_rate_schedule": schedule}
+    model = make_model("neural_network", spec).fit(*toy, FEATURES)
+    optimizer = model.pipeline["model"].model_.optimizer
+    assert float(optimizer.learning_rate) == pytest.approx(last, abs=1e-6)
+
+
+def test_unknown_schedule_is_found_before_training(toy):
+    with pytest.raises(ConfigError, match="cosin"):
+        make_model("neural_network", NETWORK | {"learning_rate_schedule": "cosin"})
+    searched = make_model("neural_network", NETWORK)
+    with pytest.raises(ValueError, match="cosin"):
+        searched.with_params({"learning_rate_schedule": "cosin"}).fit(*toy, FEATURES)
+
+
+def test_networks_saved_before_schedules_still_load():
+    state = KerasMlpClassifier().__getstate__()
+    del state["learning_rate_schedule"]
+    old = KerasMlpClassifier.__new__(KerasMlpClassifier)
+    old.__setstate__(state)
+    assert old.get_params()["learning_rate_schedule"] == "constant"

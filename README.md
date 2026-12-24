@@ -83,7 +83,7 @@ Everything that changes a run is in `config/default.yaml`, with comments:
 | `cleaning` | Value limits, "not detected" words, excluded site types |
 | `features` | Input columns, fluoride thresholds, first year |
 | `split` | Test share, random seed, PCA components |
-| `models` | Per model: on/off, folds, trials, estimator, search ranges |
+| `models` | Per model: on/off, folds, trials, input scaling, estimator, search ranges |
 | `optimization` | Method and score weights |
 | `ensemble` | On/off, `soft_voting` or `stacking`, weights |
 | `figures` | Which figure groups to draw |
@@ -99,6 +99,25 @@ differs. For example, `config/quick.yaml`, used with `--config config/quick.yaml
 ```yaml
 defaults: [default, _self_]
 optimization: {method: none}
+```
+
+### A better neural network
+
+`config/improved_network.yaml` switches on two options for the neural network:
+
+- `scaling: quantile` evens out skewed measurements. Any model can use it; without
+  this setting, a model uses `standard`.
+- `learning_rate_schedule: cosine` starts with a higher learning rate that falls to 0,
+  so 100 epochs are enough instead of 300.
+
+Trained without a search, the network's combined test score rises from 0.792 to 0.805
+(recall 0.746 to 0.780, accuracy 0.801 to 0.787, AUC 0.856 to 0.861). The options are
+off in `config/default.yaml`, which keeps the report's settings. Use the same config
+for every step:
+
+```
+fluoride train --config config/improved_network.yaml
+fluoride evaluate --config config/improved_network.yaml
 ```
 
 ### Adding or swapping a model
@@ -125,9 +144,8 @@ ensemble off:
 
 `_target_` can name any Python class or function, so only use config files you trust.
 
-After changing data, cleaning, features, the split, a model's `_target_` or the
-ensemble settings, run
-`fluoride train` again; `evaluate` and `plot` refuse outdated models. Maps are
+After changing data, cleaning, features, the split, a model's `_target_` or
+`scaling`, or the ensemble settings, run `fluoride train` again; `evaluate` and `plot` refuse outdated models. Maps are
 rebuilt when their source changes.
 
 To use your own yearly precipitation maps instead of downloading, set

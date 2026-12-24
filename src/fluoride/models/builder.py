@@ -13,7 +13,11 @@ from fluoride.models.base import PipelineClassifier
 
 
 def build_model(
-    name: str, spec: Mapping[str, Any], pca_components: int, seed: int
+    name: str,
+    spec: Mapping[str, Any],
+    pca_components: int,
+    seed: int,
+    scaling: str = "standard",
 ) -> PipelineClassifier:
     """Build an untrained model.
 
@@ -21,7 +25,8 @@ def build_model(
         name: The model's name in the configuration.
         spec: ``_target_``, the class to create, and its arguments.
         pca_components: Principal components given to the estimator.
-        seed: Seed of the folds used for the learning curve.
+        seed: Seed of the quantile scaling and of the learning curve's folds.
+        scaling: ``standard`` or ``quantile``.
 
     Raises:
         ConfigError: If ``spec`` does not describe a usable classifier.
@@ -35,7 +40,7 @@ def build_model(
         raise ConfigError(f"{where}: {spec['_target_']} is not a scikit-learn class")
     if not hasattr(estimator, "predict_proba"):
         raise ConfigError(f"{where}: {spec['_target_']} has no predict_proba")
-    return PipelineClassifier(name, estimator, pca_components, seed)
+    return PipelineClassifier(name, estimator, pca_components, seed, scaling)
 
 
 def check_models(config: ProjectConfig) -> None:
@@ -47,7 +52,13 @@ def check_models(config: ProjectConfig) -> None:
     for name in config.enabled_models:
         settings = config.models[name]
         split = config.split
-        model = build_model(name, settings.estimator, split.pca_components, split.seed)
+        model = build_model(
+            name,
+            settings.estimator,
+            split.pca_components,
+            split.seed,
+            settings.scaling,
+        )
         for param in settings.search_space:
             if param not in model.params:
                 raise ConfigError(

@@ -1,8 +1,8 @@
 """Typed, validated access to the YAML configuration file."""
 
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields, replace
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import MISSING, dataclass, fields, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -15,6 +15,7 @@ from yaml import YAMLError
 from fluoride.exceptions import ConfigError, one_line
 
 OPTIMIZATION_METHODS = ("optuna", "random", "none")
+SCALING_METHODS = ("standard", "quantile")
 ENSEMBLE_METHODS = ("soft_voting", "stacking")
 FIGURE_GROUPS = ("exploration", "maps", "models", "trials", "comparison")
 Section = TypeVar("Section")
@@ -78,6 +79,7 @@ class ModelConfig:
     search_jobs: int
     estimator: dict[str, Any]
     search_space: dict[str, dict[str, Any]]
+    scaling: str = "standard"
 
 
 @dataclass(frozen=True)
@@ -128,17 +130,21 @@ def _require(condition: bool, message: str) -> None:
         raise ConfigError(message)
 
 
-def _check_keys(data: Any, expected: set[str], context: str) -> None:
+def _check_keys(
+    data: Any, expected: set[str], context: str, optional: Set[str] = frozenset()
+) -> None:
     _require(isinstance(data, Mapping), f"'{context}' must be a mapping")
     unknown = sorted(set(data) - expected)
-    missing = sorted(expected - set(data))
+    missing = sorted(expected - optional - set(data))
     _require(not unknown, f"Unknown key(s) in '{context}': {', '.join(unknown)}")
     _require(not missing, f"Missing key(s) in '{context}': {', '.join(missing)}")
 
 
 def _build(cls: type[Section], data: Any, context: str) -> Section:
     """Create a section dataclass, rejecting unknown and missing keys."""
-    _check_keys(data, {field.name for field in fields(cls)}, context)  # type: ignore[arg-type]
+    settings = fields(cls)  # type: ignore[arg-type]
+    optional = {field.name for field in settings if field.default is not MISSING}
+    _check_keys(data, {field.name for field in settings}, context, optional)
     values = {
         key: tuple(value) if isinstance(value, list) else value
         for key, value in data.items()
@@ -308,6 +314,10 @@ class ProjectConfig:
         _require(model.trials >= 1, f"{context}.trials must be at least 1")
         _require(model.cv_folds >= 2, f"{context}.cv_folds must be at least 2")
         _require(model.search_jobs != 0, f"{context}.search_jobs cannot be 0")
+        _require(
+            model.scaling in SCALING_METHODS,
+            f"{context}.scaling '{model.scaling}' is not one of {SCALING_METHODS}",
+        )
         _require(
             re.fullmatch(r"\w+", name) is not None and name != "ensemble",
             f"models: '{name}' cannot be a model name; use letters, digits and _, "

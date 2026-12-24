@@ -1,5 +1,6 @@
 """A Keras multi-layer network that behaves like a scikit-learn estimator."""
 
+import math
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -9,13 +10,23 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.model_selection import train_test_split
 from sklearn.utils.class_weight import compute_class_weight
 
+SCHEDULES = ("constant", "cosine")
+
+
+def _check_schedule(schedule: str) -> None:
+    if schedule not in SCHEDULES:
+        raise ValueError(
+            f"learning_rate_schedule '{schedule}' is not one of {SCHEDULES}"
+        )
+
 
 class KerasMlpClassifier(ClassifierMixin, BaseEstimator):
     """Binary classifier with batch normalisation and dropout.
 
     Layer ``i`` has ``int(neurons * (i + 1) * growth)`` units. When
     ``history_fraction`` is above 0, that share of the training rows is held out
-    to record a validation curve.
+    to record a validation curve. With the ``cosine`` schedule the learning rate
+    falls smoothly to 0 over the epochs, which allows a higher rate and fewer epochs.
     """
 
     def __init__(
@@ -29,7 +40,9 @@ class KerasMlpClassifier(ClassifierMixin, BaseEstimator):
         epochs: int = 300,
         history_fraction: float = 0.0,
         seed: int = 42,
+        learning_rate_schedule: str = "constant",
     ) -> None:
+        _check_schedule(learning_rate_schedule)  # before any long search starts
         self.neurons = neurons
         self.layers = layers
         self.growth = growth
@@ -39,6 +52,7 @@ class KerasMlpClassifier(ClassifierMixin, BaseEstimator):
         self.epochs = epochs
         self.history_fraction = history_fraction
         self.seed = seed
+        self.learning_rate_schedule = learning_rate_schedule
 
     def layer_sizes(self) -> list[int]:
         """Units of each hidden layer."""
@@ -51,6 +65,7 @@ class KerasMlpClassifier(ClassifierMixin, BaseEstimator):
         """Train the network with class weights balanced on ``y``."""
         import keras  # imported here because TensorFlow is slow to load
 
+        _check_schedule(self.learning_rate_schedule)  # a search may have changed it
         keras.utils.set_random_seed(self.seed)
         self.classes_ = np.unique(y)
         targets = (y == self.classes_[-1]).astype("float32")
@@ -65,7 +80,7 @@ class KerasMlpClassifier(ClassifierMixin, BaseEstimator):
                 random_state=self.seed,
             )
             validation = (X_val, y_val)
-        self.model_ = self._build(X.shape[1])
+        self.model_ = self._build(X.shape[1], rows=len(X))
         history = self.model_.fit(
             X,
             targets,
@@ -81,8 +96,13 @@ class KerasMlpClassifier(ClassifierMixin, BaseEstimator):
         }
         return self
 
-    def _build(self, inputs: int) -> Any:
+    def _build(self, inputs: int, rows: int) -> Any:
         import keras
+
+        rate: Any = self.learning_rate
+        if self.learning_rate_schedule == "cosine":
+            steps = int(self.epochs) * math.ceil(rows / int(self.batch_size))
+            rate = keras.optimizers.schedules.CosineDecay(rate, steps)
 
         model = keras.Sequential([keras.Input(shape=(inputs,))])
         for units in self.layer_sizes():
@@ -100,7 +120,7 @@ class KerasMlpClassifier(ClassifierMixin, BaseEstimator):
             )
         )
         model.compile(
-            optimizer=keras.optimizers.Adam(learning_rate=self.learning_rate),
+            optimizer=keras.optimizers.Adam(learning_rate=rate),
             loss="binary_crossentropy",
             metrics=["accuracy"],
         )
@@ -126,6 +146,8 @@ class KerasMlpClassifier(ClassifierMixin, BaseEstimator):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         data = state.pop("keras_bytes", None)
+        # Networks saved before this was a setting had a constant rate.
+        state.setdefault("learning_rate_schedule", "constant")
         super().__setstate__(state)
         if data is not None:
             import keras
