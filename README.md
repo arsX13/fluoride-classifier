@@ -189,7 +189,9 @@ AdaBoost accuracy and recall within 0.01 (`pytest -m slow`).
 - The train/test split is random by sample, so most wells in the test set also
   have samples in the training set. Scores for wells never seen before would
   likely be lower.
-- "Not detected" fluoride is counted as 0.
+- "Not detected" ("ND" and similar) is counted as 0 in every measurement, as in the
+  report. About 70% of the rows after 2000 have one outside fluoride, and some of
+  them probably mean "not measured".
 - The final network holds out 10% of the training rows to draw its training
   curve; the tree models use all of them.
 - `fluoride plot` retrains every model several times for the learning curves,
